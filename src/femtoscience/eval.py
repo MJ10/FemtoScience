@@ -11,9 +11,9 @@ from typing import Any
 import torch
 import torch.nn.functional as F
 
-from scigal.data.loader import DomainShardSplit, iter_val_batches
-from scigal.model import ModelConfig, SciGalMoE
-from scigal.tokenizer import SciGalTokenizer
+from femtoscience.data.loader import DomainShardSplit, iter_val_batches
+from femtoscience.model import FemtoScienceMoE, ModelConfig
+from femtoscience.tokenizer import FemtoScienceTokenizer
 
 DEFAULT_PROBES: list[tuple[str, str]] = [
     ("SMILES", "[START_SMILES]CC(=O)Oc1ccccc1"),
@@ -25,7 +25,7 @@ DEFAULT_PROBES: list[tuple[str, str]] = [
 
 @torch.no_grad()
 def evaluate_domains(
-    model: SciGalMoE,
+    model: FemtoScienceMoE,
     *,
     data_root: Path,
     weights: dict[str, float],
@@ -33,7 +33,7 @@ def evaluate_domains(
     seq_len: int,
     max_batches: int = 16,
     device: str | torch.device = "cpu",
-    tokenizer: SciGalTokenizer | None = None,
+    tokenizer: FemtoScienceTokenizer | None = None,
     doc_mask: bool = False,
     ce_chunk_size: int = 1024,
 ) -> dict[str, dict[str, float]]:
@@ -141,7 +141,7 @@ def format_eval_table(results: dict[str, dict[str, float]]) -> str:
 
 
 def run_probes(
-    model: SciGalMoE, tokenizer: SciGalTokenizer, device: str | torch.device, max_new_tokens: int = 32
+    model: FemtoScienceMoE, tokenizer: FemtoScienceTokenizer, device: str | torch.device, max_new_tokens: int = 32
 ) -> list[tuple[str, str]]:
     outputs: list[tuple[str, str]] = []
     for label, prompt in DEFAULT_PROBES:
@@ -152,16 +152,16 @@ def run_probes(
     return outputs
 
 
-def load_model_from_checkpoint(ckpt_path: Path, device: str | torch.device) -> tuple[SciGalMoE, dict[str, Any]]:
+def load_model_from_checkpoint(ckpt_path: Path, device: str | torch.device) -> tuple[FemtoScienceMoE, dict[str, Any]]:
     ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
     cfg = ModelConfig(**ckpt["model_cfg"])
-    model = SciGalMoE(cfg).to(device)
+    model = FemtoScienceMoE(cfg).to(device)
     model.load_state_dict(ckpt["model"])
     return model, ckpt
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Evaluate a SciGal checkpoint across modalities")
+    parser = argparse.ArgumentParser(description="Evaluate a FemtoScience checkpoint across modalities")
     parser.add_argument("--ckpt", type=Path, required=True)
     parser.add_argument("--data-root", type=Path, required=True)
     parser.add_argument("--data-config", type=Path, default=Path("configs/data_mix.toml"))
@@ -177,7 +177,7 @@ def main() -> None:
     model, ckpt = load_model_from_checkpoint(args.ckpt, args.device)
     data_cfg = tomllib.loads(args.data_config.read_text())
     weights = data_cfg["stages"][args.stage]["weights"]
-    tok = SciGalTokenizer.load(args.tokenizer) if args.tokenizer else None
+    tok = FemtoScienceTokenizer.load(args.tokenizer) if args.tokenizer else None
 
     results = evaluate_domains(
         model,

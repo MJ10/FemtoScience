@@ -1,4 +1,4 @@
-"""Long-context NLL and BPB bucket evaluator for SciGalMoE checkpoints."""
+"""Long-context NLL and BPB bucket evaluator for FemtoScienceMoE checkpoints."""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from scigal.model import ModelConfig, SciGalMoE
-from scigal.tokenizer import SciGalTokenizer
+from femtoscience.model import FemtoScienceMoE, ModelConfig
+from femtoscience.tokenizer import FemtoScienceTokenizer
 
 POSITION_BUCKETS: list[tuple[int, int]] = [
     (0, 1024),
@@ -69,7 +69,7 @@ def load_domain_val_chunks(
 
 @torch.no_grad()
 def _score_chunks_per_token(
-    model: SciGalMoE,
+    model: FemtoScienceMoE,
     chunks: list[tuple[np.ndarray, np.ndarray]],
     *,
     batch_size: int,
@@ -139,8 +139,8 @@ def _aggregate_stats(
 
 
 def evaluate_checkpoint_long_context(
-    model: SciGalMoE,
-    tokenizer: SciGalTokenizer,
+    model: FemtoScienceMoE,
+    tokenizer: FemtoScienceTokenizer,
     *,
     domain_chunks: dict[str, list[tuple[np.ndarray, np.ndarray]]],
     domain_bucket_bytes: dict[str, dict[str, int]],
@@ -149,7 +149,7 @@ def evaluate_checkpoint_long_context(
     device: torch.device,
     seq_chunk_size: int = 512,
 ) -> dict[str, Any]:
-    """Evaluate one loaded SciGalMoE checkpoint across domains and position buckets."""
+    """Evaluate one loaded FemtoScienceMoE checkpoint across domains and position buckets."""
     model.eval()
     model.clear_rollout_cache()
 
@@ -269,7 +269,7 @@ def format_long_context_markdown(report: dict[str, Any]) -> str:
 
 
 def _precompute_domain_bytes(
-    tokenizer: SciGalTokenizer,
+    tokenizer: FemtoScienceTokenizer,
     domain_chunks: dict[str, list[tuple[np.ndarray, np.ndarray]]],
 ) -> tuple[dict[str, dict[str, int]], dict[str, int]]:
     bucket_bytes: dict[str, dict[str, int]] = {}
@@ -305,7 +305,7 @@ def run_long_context_eval(
     device: str = "cpu",
     seq_chunk_size: int = 512,
 ) -> dict[str, Any]:
-    tok = SciGalTokenizer.load(tokenizer_path)
+    tok = FemtoScienceTokenizer.load(tokenizer_path)
     dev = torch.device(device)
 
     domain_chunks: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {}
@@ -324,7 +324,7 @@ def run_long_context_eval(
     domain_bucket_bytes, domain_total_bytes = _precompute_domain_bytes(tok, domain_chunks)
 
     checkpoints_out: list[dict[str, Any]] = []
-    model: SciGalMoE | None = None
+    model: FemtoScienceMoE | None = None
     prev_cfg: ModelConfig | None = None
 
     for ckpt_path in ckpt_paths:
@@ -340,7 +340,7 @@ def run_long_context_eval(
                 del model
                 if dev.type == "cuda":
                     torch.cuda.empty_cache()
-            model = SciGalMoE(cfg).to(dev)
+            model = FemtoScienceMoE(cfg).to(dev)
             prev_cfg = cfg
         model.load_state_dict(ckpt["model"], strict=True)
         del ckpt
@@ -381,7 +381,7 @@ def run_long_context_eval(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Evaluate SciGalMoE checkpoints across long-context position buckets"
+        description="Evaluate FemtoScienceMoE checkpoints across long-context position buckets"
     )
     parser.add_argument("--ckpts", type=Path, nargs="+", required=True)
     parser.add_argument("--tokenizer", type=Path, required=True)

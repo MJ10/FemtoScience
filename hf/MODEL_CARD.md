@@ -1,7 +1,5 @@
 ---
-# TODO: set the license once chosen (e.g. `license: apache-2.0`); `other` is a placeholder.
-license: other
-license_name: todo
+license: mit
 language:
 - en
 library_name: transformers
@@ -38,16 +36,16 @@ datasets:
 - nvidia/OpenCodeReasoning
 ---
 
-# SciGal-1B-MoE (base)
+# FemtoScience (base)
 
 {{REVISION_NOTE}}
 
-SciGal-1B-MoE is a small open scientific language model trained from scratch in the spirit of
+FemtoScience is a small open scientific language model trained from scratch in the spirit of
 Galactica: a **994M-total / 229M-active** Mixture-of-Experts transformer with a **modality-aware 65k
 tokenizer**, pretrained on **250B tokens** in three stages (4K → 16K context). This is a **base
 (pretrained) model**: it is not instruction-tuned, chat-tuned or safety-tuned.
 
-Code, data recipe and training scripts: TODO_GITHUB_URL
+Code, data recipe and training scripts: https://github.com/MJ10/FemtoScience
 
 ## Revisions
 
@@ -60,14 +58,14 @@ Code, data recipe and training scripts: TODO_GITHUB_URL
 
 ```python
 from transformers import AutoModelForCausalLM, AutoTokenizer
-repo = "TODO_ORG/SciGal-1B-MoE"
+repo = "mokshjain/FemtoScience"
 tok = AutoTokenizer.from_pretrained(repo, trust_remote_code=True)                     # revision="stage1-185B", ...
 model = AutoModelForCausalLM.from_pretrained(repo, trust_remote_code=True, dtype="bfloat16")
 ```
 
 The remote code implements `forward()` (with a KV cache) but not `GenerationMixin`; use the short
-decoding loop in the repository's `examples/generate_hf.py`, or the native `scigal` package
-(`scigal.hub.load_pretrained` + `scigal.infer.generate_cached`, which also supports lossless MTP-1
+decoding loop in the repository's `examples/generate_hf.py`, or the native `femtoscience` package
+(`femtoscience.hub.load_pretrained` + `femtoscience.infer.generate_cached`, which also supports lossless MTP-1
 speculative decoding from `mtp.safetensors`). Prompts should **not** start with a BOS token; pretraining
 packed documents as `doc <eos> doc <eos> …`. Tested with transformers 4.57 and 5.x.
 
@@ -77,8 +75,8 @@ packed documents as `doc <eos> doc <eos> …`. Tested with transformers 4.57 and
 |---|---|
 | `model.safetensors` | trunk weights, bf16 (MoE routing biases `e_bias` kept fp32) |
 | `mtp.safetensors` | depth-1 multi-token-prediction head, bf16 (optional; not used by the transformers code) |
-| `config.json`, `configuration_scigal.py`, `modeling_scigal.py` | architecture config and standalone remote code |
-| `tokenizer.json`, `tokenizer_config.json`, `tokenization_scigal.py`, `scigal_meta.json` | modality-aware tokenizer |
+| `config.json`, `configuration_femtoscience.py`, `modeling_femtoscience.py` | architecture config and standalone remote code |
+| `tokenizer.json`, `tokenizer_config.json`, `tokenization_femtoscience.py`, `femtoscience_meta.json` | modality-aware tokenizer |
 | `training_metadata.json` | stage, step, tokens seen and the training hyperparameters of this checkpoint |
 | `checksums.sha256` | SHA-256 of every file |
 
@@ -147,8 +145,8 @@ code 0.6431 → 0.4640, STEM edu 0.8251 → 0.7411.
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Galactica-125M | 125M | 0.0597 | -0.0029 | 0.4395 | 0.7875 | 0.2643 | 0.1850 | 0.5350 | 0.5900 |
 | Galactica-1.3B | 1,315M | 0.0762 | 0.0202 | 0.4621 | 0.8375 | 0.3240 | 0.2479 | 0.5550 | 0.7450 |
-| SciGal Stage 1 | 229M | 0.2015 | 0.0814 | 0.4543 | 0.2000 | 0.2812 | 0.2258 | 0.5600 | 0.7000 |
-| SciGal Stage 3 | 229M | 0.2260 | 0.1031 | 0.4751 | 0.2250 | 0.3094 | 0.2334 | 0.4050 | 0.7000 |
+| FemtoScience Stage 1 | 229M | 0.2015 | 0.0814 | 0.4543 | 0.2000 | 0.2812 | 0.2258 | 0.5600 | 0.7000 |
+| FemtoScience Stage 3 | 229M | 0.2260 | 0.1031 | 0.4751 | 0.2250 | 0.3094 | 0.2334 | 0.4050 | 0.7000 |
 
 ## Intended use
 
@@ -168,10 +166,10 @@ protein/DNA/chemistry representations, MoE and long-context studies, and as a ba
 ## Citation
 
 ```bibtex
-@misc{scigal1bmoe2026,
-  title  = {SciGal-1B-MoE: a small open scientific Mixture-of-Experts language model},
-  author = {TODO},
+@misc{femtoscience2026,
+  title  = {FemtoScience: a small open scientific Mixture-of-Experts language model},
+  author = {Jain, Moksh},
   year   = {2026},
-  note   = {TODO: link}
+  url    = {https://github.com/MJ10/FemtoScience}
 }
 ```

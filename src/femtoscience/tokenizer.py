@@ -97,7 +97,7 @@ _SMILES_TOKEN_RE = re.compile(
 _SELFIES_TOKEN_RE = re.compile(r"(\[[^\]]+\]|.)")
 
 
-class SciGalTokenizer:
+class FemtoScienceTokenizer:
     """Fast scientific + agentic tokenizer with exact lossless roundtrip across modalities."""
 
     def __init__(self, tok: Tokenizer, mode: str = "modality_aware") -> None:
@@ -131,7 +131,7 @@ class SciGalTokenizer:
         vocab_size: int = 65536,
         mode: str = "modality_aware",
         min_frequency: int = 2,
-    ) -> SciGalTokenizer:
+    ) -> FemtoScienceTokenizer:
         if mode not in {"modality_aware", "plain_bpe"}:
             raise ValueError(f"Unsupported tokenizer mode: {mode}")
         atomic_tokens = [tok for tok, _ in ATOMIC_MODALITY_ENTRIES] if mode == "modality_aware" else []
@@ -342,14 +342,16 @@ class SciGalTokenizer:
             "pad_id": self.pad_id,
             "hash": self.content_hash(),
         }
-        (save_path / "scigal_meta.json").write_text(json.dumps(meta, indent=2))
+        (save_path / "femtoscience_meta.json").write_text(json.dumps(meta, indent=2))
         return save_path
 
     @classmethod
-    def load(cls, save_dir: str | Path) -> SciGalTokenizer:
+    def load(cls, save_dir: str | Path) -> FemtoScienceTokenizer:
         save_path = Path(save_dir)
         tok = Tokenizer.from_file(str(save_path / "tokenizer.json"))
-        meta_file = save_path / "scigal_meta.json"
+        meta_file = save_path / "femtoscience_meta.json"
+        if not meta_file.exists():  # tokenizers saved before the FemtoScience rename
+            meta_file = save_path / "scigal_meta.json"
         mode = "modality_aware"
         if meta_file.exists():
             mode = json.loads(meta_file.read_text()).get("mode", mode)
@@ -357,7 +359,7 @@ class SciGalTokenizer:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Train SciGal tokenizer from text/jsonl files")
+    parser = argparse.ArgumentParser(description="Train FemtoScience tokenizer from text/jsonl files")
     sub = parser.add_subparsers(dest="cmd", required=True)
     tr = sub.add_parser("train", help="Train a tokenizer")
     tr.add_argument("--inputs", nargs="+", required=True, help="Paths to .txt or .jsonl files")
@@ -388,7 +390,7 @@ def main() -> None:
                             seen += 1
                             yield txt
 
-        tok = SciGalTokenizer.train(_iter_docs(), vocab_size=args.vocab_size, mode=args.mode)
+        tok = FemtoScienceTokenizer.train(_iter_docs(), vocab_size=args.vocab_size, mode=args.mode)
         out = tok.save(args.out_dir)
         print(f"Saved {tok.mode} tokenizer (vocab={tok.vocab_size}, hash={tok.content_hash()}) -> {out}")
 

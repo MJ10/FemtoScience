@@ -1,4 +1,4 @@
-"""Standalone HuggingFace auto_map exporter for SciGalMoE and SciGalTokenizer."""
+"""Standalone HuggingFace auto_map exporter for FemtoScienceMoE and FemtoScienceTokenizer."""
 
 from __future__ import annotations
 
@@ -12,17 +12,17 @@ from typing import Any
 
 import torch
 
-from scigal.eval import load_model_from_checkpoint
-from scigal.tokenizer import (
+from femtoscience.eval import load_model_from_checkpoint
+from femtoscience.tokenizer import (
     ATOMIC_MODALITY_ENTRIES,
     BOS_TOKEN,
     EOS_TOKEN,
     PAD_TOKEN,
     SPECIAL_TOKENS,
-    SciGalTokenizer,
+    FemtoScienceTokenizer,
 )
 
-_CONFIGURATION_PY = '''"""Standalone SciGalMoE configuration for HuggingFace auto_map."""
+_CONFIGURATION_PY = '''"""Standalone FemtoScienceMoE configuration for HuggingFace auto_map."""
 
 from __future__ import annotations
 
@@ -31,17 +31,17 @@ try:
 except ImportError:  # pragma: no cover
 
     class _BaseConfig:  # type: ignore[no-redef]
-        model_type = "scigal_moe"
+        model_type = "femtoscience_moe"
 
         def __init__(self, **kwargs):
             for k, v in kwargs.items():
                 setattr(self, k, v)
 
 
-class SciGalConfig(_BaseConfig):
-    """Configuration class for SciGalMoEForCausalLM."""
+class FemtoScienceConfig(_BaseConfig):
+    """Configuration class for FemtoScienceMoEForCausalLM."""
 
-    model_type = "scigal_moe"
+    model_type = "femtoscience_moe"
 
     def __init__(
         self,
@@ -136,8 +136,8 @@ _SMILES_TOKEN_RE = re.compile(
 _SELFIES_TOKEN_RE = re.compile(r"(\[[^\]]+\]|.)")
 
 
-class SciGalHFTokenizer(_BaseHFTokenizer):
-    """HuggingFace-compatible wrapper preserving SciGal modality span tokenization."""
+class FemtoScienceHFTokenizer(_BaseHFTokenizer):
+    """HuggingFace-compatible wrapper preserving FemtoScience modality span tokenization."""
 
     vocab_files_names = {"tokenizer_file": "tokenizer.json"}
 
@@ -183,14 +183,14 @@ class SciGalHFTokenizer(_BaseHFTokenizer):
         return dict(self._tok.get_vocab())
 
     @classmethod
-    def from_pretrained(cls, pretrained_model_name_or_path: str | Path, **kwargs: Any) -> "SciGalHFTokenizer":
+    def from_pretrained(cls, pretrained_model_name_or_path: str | Path, **kwargs: Any) -> "FemtoScienceHFTokenizer":
         p = Path(pretrained_model_name_or_path)
         tok = Tokenizer.from_file(str(p / "tokenizer.json"))
         cfg_file = p / "tokenizer_config.json"
         mode = "modality_aware"
         if cfg_file.exists():
             cfg = json.loads(cfg_file.read_text())
-            mode = cfg.get("scigal_mode", mode)
+            mode = cfg.get("femtoscience_mode", mode)
             kwargs.setdefault("chat_template", cfg.get("chat_template"))
         return cls(tok, mode=mode, **kwargs)
 
@@ -356,7 +356,7 @@ class SciGalHFTokenizer(_BaseHFTokenizer):
     return header + body
 
 
-_MODELING_PY = '''"""Standalone SciGalMoE architecture for HuggingFace AutoModelForCausalLM."""
+_MODELING_PY = '''"""Standalone FemtoScienceMoE architecture for HuggingFace AutoModelForCausalLM."""
 
 from __future__ import annotations
 
@@ -367,7 +367,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from .configuration_scigal import SciGalConfig
+from .configuration_femtoscience import FemtoScienceConfig
 
 try:
     import transformers as _transformers
@@ -382,9 +382,9 @@ try:
 except ImportError:  # pragma: no cover
 
     class _BasePreTrainedModel(nn.Module):  # type: ignore[no-redef]
-        config_class = SciGalConfig
+        config_class = FemtoScienceConfig
 
-        def __init__(self, config: SciGalConfig) -> None:
+        def __init__(self, config: FemtoScienceConfig) -> None:
             super().__init__()
             self.config = config
 
@@ -433,7 +433,7 @@ def _apply_rope(
 
 
 class GatedGQA(nn.Module):
-    def __init__(self, cfg: SciGalConfig) -> None:
+    def __init__(self, cfg: FemtoScienceConfig) -> None:
         super().__init__()
         d = cfg.d_model
         self.n_heads = cfg.n_heads
@@ -532,7 +532,7 @@ class SwiGLU(nn.Module):
 
 
 class MoELayer(nn.Module):
-    def __init__(self, cfg: SciGalConfig) -> None:
+    def __init__(self, cfg: FemtoScienceConfig) -> None:
         super().__init__()
         self.n_experts = cfg.n_experts
         self.top_k = cfg.top_k
@@ -594,7 +594,7 @@ class MoELayer(nn.Module):
 
 
 class TransformerBlock(nn.Module):
-    def __init__(self, cfg: SciGalConfig, *, is_moe: bool) -> None:
+    def __init__(self, cfg: FemtoScienceConfig, *, is_moe: bool) -> None:
         super().__init__()
         self.norm_1 = RMSNorm(cfg.d_model, cfg.norm_eps)
         self.attn = GatedGQA(cfg)
@@ -623,15 +623,15 @@ class TransformerBlock(nn.Module):
         return x + self.ffn(self.norm_2(x)), present_kv
 
 
-class SciGalMoEForCausalLM(_BasePreTrainedModel):
-    config_class = SciGalConfig
+class FemtoScienceMoEForCausalLM(_BasePreTrainedModel):
+    config_class = FemtoScienceConfig
     _no_split_modules = ["TransformerBlock"]
     # MoE routing biases select experts by ranking near-tied scores; keep them fp32 under bf16.
     # transformers >= 5 needs this hint for from_pretrained(dtype=bf16); 4.x only accepts module
     # names here, and MoELayer._apply keeps the buffer fp32 there.
     _keep_in_fp32_modules = ["e_bias"] if _TRANSFORMERS_MAJOR >= 5 else None
 
-    def __init__(self, config: SciGalConfig) -> None:
+    def __init__(self, config: FemtoScienceConfig) -> None:
         super().__init__(config)
         self.config = config
         self.tok_emb = nn.Embedding(config.vocab_size, config.d_model)
@@ -728,9 +728,9 @@ def export_hf_model(
     keep_mtp: bool = False,
     verify: bool = True,
 ) -> dict[str, Any]:
-    """Export native SciGal checkpoint + tokenizer into standalone HF auto_map bundle."""
+    """Export native FemtoScience checkpoint + tokenizer into standalone HF auto_map bundle."""
     native_model, _ = load_model_from_checkpoint(ckpt_path, "cpu")
-    tok = SciGalTokenizer.load(tokenizer_path)
+    tok = FemtoScienceTokenizer.load(tokenizer_path)
     return export_hf_from_model(
         native_model, tok, out_dir, dtype=dtype, keep_mtp=keep_mtp, verify=verify
     )
@@ -738,7 +738,7 @@ def export_hf_model(
 
 def export_hf_from_model(
     native_model: Any,
-    tok: SciGalTokenizer,
+    tok: FemtoScienceTokenizer,
     out_dir: Path,
     *,
     dtype: str = "bf16",
@@ -770,19 +770,19 @@ def export_hf_from_model(
     except ImportError:
         torch.save(export_sd, out_dir / "pytorch_model.bin")
 
-    (out_dir / "configuration_scigal.py").write_text(_CONFIGURATION_PY)
-    (out_dir / "tokenization_scigal.py").write_text(_render_tokenization_py())
-    (out_dir / "modeling_scigal.py").write_text(_MODELING_PY)
+    (out_dir / "configuration_femtoscience.py").write_text(_CONFIGURATION_PY)
+    (out_dir / "tokenization_femtoscience.py").write_text(_render_tokenization_py())
+    (out_dir / "modeling_femtoscience.py").write_text(_MODELING_PY)
     tok._tok.save(str(out_dir / "tokenizer.json"))
 
     cfg_dict = dataclasses.asdict(native_model.cfg)
     cfg_json = {
-        "architectures": ["SciGalMoEForCausalLM"],
-        "model_type": "scigal_moe",
+        "architectures": ["FemtoScienceMoEForCausalLM"],
+        "model_type": "femtoscience_moe",
         "auto_map": {
-            "AutoConfig": "configuration_scigal.SciGalConfig",
-            "AutoModelForCausalLM": "modeling_scigal.SciGalMoEForCausalLM",
-            "AutoTokenizer": ["tokenization_scigal.SciGalHFTokenizer", None],
+            "AutoConfig": "configuration_femtoscience.FemtoScienceConfig",
+            "AutoModelForCausalLM": "modeling_femtoscience.FemtoScienceMoEForCausalLM",
+            "AutoTokenizer": ["tokenization_femtoscience.FemtoScienceHFTokenizer", None],
         },
         "torch_dtype": {"bf16": "bfloat16", "fp16": "float16", "fp32": "float32"}[dtype],
         "bos_token_id": tok.bos_id,
@@ -799,9 +799,9 @@ def export_hf_from_model(
         "{% if add_generation_prompt %}{{ '<|im_start|>assistant\\n' }}{% endif %}"
     )
     tok_cfg = {
-        "tokenizer_class": "SciGalHFTokenizer",
-        "auto_map": {"AutoTokenizer": ["tokenization_scigal.SciGalHFTokenizer", None]},
-        "scigal_mode": tok.mode,
+        "tokenizer_class": "FemtoScienceHFTokenizer",
+        "auto_map": {"AutoTokenizer": ["tokenization_femtoscience.FemtoScienceHFTokenizer", None]},
+        "femtoscience_mode": tok.mode,
         "bos_token": BOS_TOKEN,
         "eos_token": EOS_TOKEN,
         "pad_token": PAD_TOKEN,
@@ -820,15 +820,15 @@ def export_hf_from_model(
     }
 
     if verify:
-        pkg_name = f"_scigal_hf_verify_{out_dir.name}".replace("-", "_")
+        pkg_name = f"_femtoscience_hf_verify_{out_dir.name}".replace("-", "_")
         pkg_type = type(sys)("pkg")
         pkg_type.__path__ = [str(out_dir)]  # type: ignore[attr-defined]
         sys.modules[pkg_name] = pkg_type
-        cfg_mod = _import_local_module(f"{pkg_name}.configuration_scigal", out_dir / "configuration_scigal.py")
-        tok_mod = _import_local_module(f"{pkg_name}.tokenization_scigal", out_dir / "tokenization_scigal.py")
-        mdl_mod = _import_local_module(f"{pkg_name}.modeling_scigal", out_dir / "modeling_scigal.py")
+        cfg_mod = _import_local_module(f"{pkg_name}.configuration_femtoscience", out_dir / "configuration_femtoscience.py")
+        tok_mod = _import_local_module(f"{pkg_name}.tokenization_femtoscience", out_dir / "tokenization_femtoscience.py")
+        mdl_mod = _import_local_module(f"{pkg_name}.modeling_femtoscience", out_dir / "modeling_femtoscience.py")
 
-        hf_tok = tok_mod.SciGalHFTokenizer.from_pretrained(out_dir)
+        hf_tok = tok_mod.FemtoScienceHFTokenizer.from_pretrained(out_dir)
         samples = [
             "Aspirin [START_SMILES]CC(=O)Oc1ccccc1C(=O)O[END_SMILES] MW=180.16",
             "Protein [START_AMINO]MKTVRQERLKSIV[END_AMINO] in E. coli",
@@ -839,8 +839,8 @@ def export_hf_from_model(
             assert hf_tok.encode(s) == tok.encode(s, add_bos=False), f"HF tokenizer mismatch on {s}"
             assert hf_tok.decode(hf_tok.encode(s)) == s
 
-        hf_cfg = cfg_mod.SciGalConfig(**{k: v for k, v in cfg_json.items() if k not in {"architectures", "auto_map", "model_type", "torch_dtype"}})
-        hf_model = mdl_mod.SciGalMoEForCausalLM(hf_cfg)
+        hf_cfg = cfg_mod.FemtoScienceConfig(**{k: v for k, v in cfg_json.items() if k not in {"architectures", "auto_map", "model_type", "torch_dtype"}})
+        hf_model = mdl_mod.FemtoScienceMoEForCausalLM(hf_cfg)
         if weight_format == "model.safetensors":
             from safetensors.torch import load_file
 
@@ -853,10 +853,10 @@ def export_hf_from_model(
         # fp32 MoE routing biases), both run in fp32. Casting the original model with
         # `.to(bf16)` would also round e_bias, which flips near-tied top-k routing decisions in a
         # trained model and makes the comparison meaningless.
-        from scigal.model import SciGalMoE
+        from femtoscience.model import FemtoScienceMoE
 
         ref_cfg = dataclasses.replace(native_model.cfg, use_mtp=False, use_grouped_mm=False)
-        native_cmp = SciGalMoE(ref_cfg)
+        native_cmp = FemtoScienceMoE(ref_cfg)
         native_cmp.load_state_dict(loaded, strict=True)
         native_cmp.float().eval()
 
@@ -880,7 +880,7 @@ def export_hf_from_model(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Export SciGal checkpoint to standalone HF repo")
+    parser = argparse.ArgumentParser(description="Export FemtoScience checkpoint to standalone HF repo")
     parser.add_argument("--ckpt", type=Path, required=True)
     parser.add_argument("--tokenizer", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)

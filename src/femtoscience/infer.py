@@ -1,4 +1,4 @@
-"""Fast KV-cached generation and lossless MTP-1 speculative decoding for SciGalMoE."""
+"""Fast KV-cached generation and lossless MTP-1 speculative decoding for FemtoScienceMoE."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ from collections.abc import Iterable
 import torch
 import torch.nn.functional as F
 
-from scigal.data.loader import compute_position_ids
-from scigal.model import SciGalMoE, StaticKVCache
+from femtoscience.data.loader import compute_position_ids
+from femtoscience.model import FemtoScienceMoE, StaticKVCache
 
 
 def _sample_from_logits(
@@ -44,7 +44,7 @@ def _sample_from_logits(
 
 
 def _decode_trunk_step(
-    model: SciGalMoE,
+    model: FemtoScienceMoE,
     kv_cache: StaticKVCache,
     tok_in: torch.Tensor,
     pos_in: torch.Tensor,
@@ -64,7 +64,7 @@ def _decode_trunk_step(
     return logits[:, 0, :]
 
 
-def _get_decode_step_fn(model: SciGalMoE, *, compile_decode: bool, device: torch.device):
+def _get_decode_step_fn(model: FemtoScienceMoE, *, compile_decode: bool, device: torch.device):
     if not (compile_decode and device.type == "cuda"):
         return _decode_trunk_step
     compiled = getattr(model, "_compiled_decode_step_fn", None)
@@ -83,7 +83,7 @@ def _resolve_stop_set(stop_token_ids: Iterable[int] | None, eos_id: int | None) 
 
 @torch.no_grad()
 def generate_cached(
-    model: SciGalMoE,
+    model: FemtoScienceMoE,
     prompts: list[list[int]],
     *,
     max_new_tokens: int = 128,
@@ -249,7 +249,7 @@ def generate_cached(
 
 @torch.no_grad()
 def generate_mtp_speculative(
-    model: SciGalMoE,
+    model: FemtoScienceMoE,
     prompt_ids: list[int],
     *,
     max_new_tokens: int = 128,

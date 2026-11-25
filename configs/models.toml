@@ -1,4 +1,4 @@
-# Model architecture presets for SciGal MoE.
+# Model architecture presets for FemtoScience MoE.
 # Total & active parameter counts are verified dynamically by `ModelConfig.param_counts()`.
 
 [smoke]
@@ -66,7 +66,7 @@ seq_aux_alpha = 1e-4
 moe_bias_lr = 1e-3
 tie_word_embeddings = false
 
-[scigal_1b_moe]
+[femtoscience_1b_moe]
 # ~0.99B total (~0.98B excluding MTP) / ~229M compute-active (~162M non-embedding active)
 vocab_size = 65536
 d_model = 1024
@@ -88,7 +88,7 @@ seq_aux_alpha = 1e-4
 moe_bias_lr = 1e-3
 tie_word_embeddings = false
 
-[scigal_1b_moe_32e]
+[femtoscience_1b_moe_32e]
 # Granularity ablation: coarser 32 experts top-4 (same total expert capacity as 64E)
 vocab_size = 65536
 d_model = 1024

@@ -1,4 +1,4 @@
-"""Modern Nov-2026 SciGal MoE: GQA + QK-Norm + Gated Attention (G1) + DeepSeek-V3 MoE + MTP."""
+"""Modern Nov-2026 FemtoScience MoE: GQA + QK-Norm + Gated Attention (G1) + DeepSeek-V3 MoE + MTP."""
 
 from __future__ import annotations
 
@@ -793,7 +793,7 @@ class MTPHead(nn.Module):
         return lm_head(self.forward_hidden(h, next_emb, cos, sin, position_ids))
 
 
-class SciGalMoE(nn.Module):
+class FemtoScienceMoE(nn.Module):
     def __init__(self, cfg: ModelConfig) -> None:
         super().__init__()
         self.cfg = cfg

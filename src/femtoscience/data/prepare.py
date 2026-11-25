@@ -13,8 +13,8 @@ from typing import Any
 import numpy as np
 from tqdm import tqdm
 
-from scigal.formatters import format_record
-from scigal.tokenizer import SciGalTokenizer
+from femtoscience.formatters import format_record
+from femtoscience.tokenizer import FemtoScienceTokenizer
 
 
 def _iter_local_records(paths: list[Path]) -> Iterable[dict[str, Any]]:
@@ -153,7 +153,7 @@ def _is_val_doc(doc: str, val_permille: int, doc_idx: int, min_val_docs: int) ->
 def prepare_domain_shards(
     *,
     domain: str,
-    tokenizer: SciGalTokenizer,
+    tokenizer: FemtoScienceTokenizer,
     out_dir: Path,
     records: Iterable[dict[str, Any]],
     shard_tokens: int = 100_000_000,
@@ -257,7 +257,7 @@ def main() -> None:
     parser.add_argument("--approved-large-download", action="store_true")
     args = parser.parse_args()
 
-    tok = SciGalTokenizer.load(args.tokenizer)
+    tok = FemtoScienceTokenizer.load(args.tokenizer)
     if args.synthetic_smoke_docs is not None:
         records = _iter_synthetic_smoke_records(args.domain, args.synthetic_smoke_docs)
     elif args.local_paths:

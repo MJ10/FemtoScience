@@ -1,4 +1,4 @@
-"""High-signal unit tests for SciGal tokenizer, MoE architecture, Muon 3D experts, shards, and cluv."""
+"""High-signal unit tests for FemtoScience tokenizer, MoE architecture, Muon 3D experts, shards, and cluv."""
 
 from __future__ import annotations
 
@@ -6,29 +6,29 @@ from pathlib import Path
 
 import torch
 
-from scigal.data.loader import (
+from femtoscience.data.loader import (
     DomainShardSplit,
     MultiDomainDataLoader,
     PrefetchingMultiDomainLoader,
     compute_position_ids,
     iter_val_batches,
 )
-from scigal.data.prepare import _iter_synthetic_smoke_records, prepare_domain_shards
-from scigal.formatters import (
+from femtoscience.data.prepare import _iter_synthetic_smoke_records, prepare_domain_shards
+from femtoscience.formatters import (
     format_agentic_trace,
     format_chemistry,
     format_dna_chunks,
     format_protein,
     format_record,
 )
-from scigal.model import ModelConfig, SciGalMoE, chunked_linear_cross_entropy
-from scigal.optim import build_optimizer, newton_schulz_orthogonalize, wsd_lr_multiplier
-from scigal.tokenizer import SciGalTokenizer
+from femtoscience.model import FemtoScienceMoE, ModelConfig, chunked_linear_cross_entropy
+from femtoscience.optim import build_optimizer, newton_schulz_orthogonalize, wsd_lr_multiplier
+from femtoscience.tokenizer import FemtoScienceTokenizer
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _train_tiny_tokenizer(mode: str = "modality_aware", vocab_size: int = 1024) -> SciGalTokenizer:
+def _train_tiny_tokenizer(mode: str = "modality_aware", vocab_size: int = 1024) -> FemtoScienceTokenizer:
     docs: list[str] = []
     for dom in ("papers", "chemistry", "proteins", "dna", "code", "agentic"):
         for rec in _iter_synthetic_smoke_records(dom, 15):
@@ -44,7 +44,7 @@ def _train_tiny_tokenizer(mode: str = "modality_aware", vocab_size: int = 1024) 
                 txt = str(rec.get("body") or rec.get("code") or "")
             if txt:
                 docs.append(txt)
-    return SciGalTokenizer.train(docs, vocab_size=vocab_size, mode=mode, min_frequency=1)
+    return FemtoScienceTokenizer.train(docs, vocab_size=vocab_size, mode=mode, min_frequency=1)
 
 
 def test_tokenizer_modality_roundtrip(tmp_path: Path) -> None:
@@ -74,7 +74,7 @@ def test_tokenizer_modality_roundtrip(tmp_path: Path) -> None:
 
     # Verify save/load and plain_bpe ablation mode
     save_dir = tok.save(tmp_path / "tok")
-    reloaded = SciGalTokenizer.load(save_dir)
+    reloaded = FemtoScienceTokenizer.load(save_dir)
     assert reloaded.content_hash() == tok.content_hash()
     assert reloaded.decode(reloaded.encode(samples[1])) == samples[1]
 
@@ -86,7 +86,7 @@ def test_tokenizer_modality_roundtrip(tmp_path: Path) -> None:
 def test_moe_forward_backward_and_bias_update() -> None:
     torch.manual_seed(0)
     cfg = ModelConfig.from_toml(ROOT / "configs" / "models.toml", "smoke")
-    model = SciGalMoE(cfg)
+    model = FemtoScienceMoE(cfg)
 
     actual_params = sum(p.numel() for p in model.parameters())
     counts = cfg.param_counts()
@@ -146,7 +146,7 @@ def test_muon_3d_expert_orthogonalization() -> None:
     assert torch.isfinite(o3_tall).all()
 
     cfg = ModelConfig.from_toml(ROOT / "configs" / "models.toml", "smoke")
-    model = SciGalMoE(cfg)
+    model = FemtoScienceMoE(cfg)
     opt = build_optimizer(model, lr=1e-3, muon_lr=2e-3, optimizer_type="muon_adamw")
 
     muon_set = {id(p) for g in opt.param_groups if g["use_muon"] for p in g["params"]}
@@ -308,7 +308,7 @@ def test_vectorized_moe_bias_update_parity() -> None:
 
     torch.manual_seed(11)
     cfg = ModelConfig.from_toml(ROOT / "configs" / "models.toml", "smoke", n_layers=3)
-    m_vec = SciGalMoE(cfg)
+    m_vec = FemtoScienceMoE(cfg)
     m_ref = copy.deepcopy(m_vec)
     m_no_stats = copy.deepcopy(m_vec)
 
@@ -350,7 +350,7 @@ def test_legacy_int_step_checkpoint_resume_parity() -> None:
 
     torch.manual_seed(3)
     cfg = ModelConfig.from_toml(ROOT / "configs" / "models.toml", "smoke")
-    m_base = SciGalMoE(cfg)
+    m_base = FemtoScienceMoE(cfg)
     opt_base = build_optimizer(m_base, lr=5e-4, muon_lr=1e-3, weight_decay=0.1, optimizer_type="muon_adamw")
 
     for _ in range(2):
@@ -436,7 +436,7 @@ def test_prefetching_loader_exact_parity(tmp_path: Path) -> None:
 
 def test_moe_routing_zero_graph_breaks(monkeypatch) -> None:
     cfg = ModelConfig.from_toml(ROOT / "configs" / "models.toml", "smoke")
-    moe = SciGalMoE(cfg).blocks[1].ffn
+    moe = FemtoScienceMoE(cfg).blocks[1].ffn
     moe.train()
     monkeypatch.setattr(moe, "_run_routed_experts", lambda xs, _counts: xs)
     x = torch.randn(2, 16, cfg.d_model)

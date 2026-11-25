@@ -204,7 +204,7 @@ class PrefetchingMultiDomainLoader:
         )
         self._stop = threading.Event()
         self._exc: BaseException | None = None
-        self._thread = threading.Thread(target=self._worker, name="scigal-prefetch", daemon=True)
+        self._thread = threading.Thread(target=self._worker, name="femtoscience-prefetch", daemon=True)
         self._thread.start()
 
     def _worker(self) -> None:

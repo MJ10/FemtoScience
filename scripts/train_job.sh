@@ -17,7 +17,7 @@ export PYTHONUNBUFFERED=1
 export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
 
 NNODES="${SLURM_NNODES:-1}"
-VENV_TAR="${SCIGAL_VENV_TAR:-}"  # optional tarred venv, unpacked into $SLURM_TMPDIR
+VENV_TAR="${FEMTOSCIENCE_VENV_TAR:-}"  # optional tarred venv, unpacked into $SLURM_TMPDIR
 LOCAL_VENV=""
 CHILD_PID=""
 cleanup_venv() {
@@ -26,7 +26,7 @@ cleanup_venv() {
     fi
 }
 forward_usr1() {
-    echo "[$(date +%Y-%m-%dT%H:%M:%S)] Caught SIGUSR1; forwarding to scigal.train workers..." >&2
+    echo "[$(date +%Y-%m-%dT%H:%M:%S)] Caught SIGUSR1; forwarding to femtoscience.train workers..." >&2
     local sent=0
     if [ -n "$CHILD_PID" ]; then
         local queue=("$CHILD_PID")
@@ -41,7 +41,7 @@ forward_usr1() {
                 if [ -r "/proc/$c/cmdline" ]; then
                     local cmd
                     cmd=$(tr '\0' ' ' < "/proc/$c/cmdline" 2>/dev/null || true)
-                    if [[ "$cmd" == *scigal.train* ]] && [[ "$cmd" != *torch.distributed.run* ]] && [[ "$cmd" != *torchrun* ]]; then
+                    if [[ "$cmd" == *femtoscience.train* ]] && [[ "$cmd" != *torch.distributed.run* ]] && [[ "$cmd" != *torchrun* ]]; then
                         kill -USR1 "$c" 2>/dev/null || true
                         sent=$((sent + 1))
                     fi
@@ -52,7 +52,7 @@ forward_usr1() {
             kill -USR1 "$CHILD_PID" 2>/dev/null || true
         fi
     fi
-    echo "[$(date +%Y-%m-%dT%H:%M:%S)] Sent SIGUSR1 to $sent local scigal.train worker(s) (CHILD_PID=${CHILD_PID:-none})" >&2
+    echo "[$(date +%Y-%m-%dT%H:%M:%S)] Sent SIGUSR1 to $sent local femtoscience.train worker(s) (CHILD_PID=${CHILD_PID:-none})" >&2
 }
 trap cleanup_venv EXIT
 trap forward_usr1 USR1
@@ -88,23 +88,23 @@ if [ "$NNODES" -gt 1 ]; then
     if [ -n "$PYTHON_BIN" ]; then
         srun --ntasks="$NNODES" --ntasks-per-node=1 "$PYTHON_BIN" -m torch.distributed.run \
             --nnodes="$NNODES" --nproc_per_node="$NGPUS" \
-            --rdzv_id="${SLURM_JOB_ID:-scigal}" --rdzv_backend=c10d \
+            --rdzv_id="${SLURM_JOB_ID:-femtoscience}" --rdzv_backend=c10d \
             --rdzv_endpoint="${MASTER_ADDR}:${MASTER_PORT}" \
-            -m scigal.train "$@" &
+            -m femtoscience.train "$@" &
         CHILD_PID=$!
     else
         srun --ntasks="$NNODES" --ntasks-per-node=1 uv run --no-sync torchrun \
             --nnodes="$NNODES" --nproc_per_node="$NGPUS" \
-            --rdzv_id="${SLURM_JOB_ID:-scigal}" --rdzv_backend=c10d \
+            --rdzv_id="${SLURM_JOB_ID:-femtoscience}" --rdzv_backend=c10d \
             --rdzv_endpoint="${MASTER_ADDR}:${MASTER_PORT}" \
-            -m scigal.train "$@" &
+            -m femtoscience.train "$@" &
         CHILD_PID=$!
     fi
 elif [ -n "$PYTHON_BIN" ]; then
-    "$PYTHON_BIN" -m torch.distributed.run --standalone --nproc_per_node="$NGPUS" -m scigal.train "$@" &
+    "$PYTHON_BIN" -m torch.distributed.run --standalone --nproc_per_node="$NGPUS" -m femtoscience.train "$@" &
     CHILD_PID=$!
 else
-    uv run --no-sync torchrun --standalone --nproc_per_node="$NGPUS" -m scigal.train "$@" &
+    uv run --no-sync torchrun --standalone --nproc_per_node="$NGPUS" -m femtoscience.train "$@" &
     CHILD_PID=$!
 fi
 

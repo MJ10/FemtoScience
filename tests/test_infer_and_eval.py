@@ -8,19 +8,19 @@ from pathlib import Path
 
 import torch
 
-from scigal.data.loader import compute_position_and_doc_ids
-from scigal.eval_core import evaluate_core_bundle, format_core_table
-from scigal.infer import generate_cached, generate_mtp_speculative
-from scigal.model import ModelConfig, SciGalMoE
-from scigal.tokenizer import SciGalTokenizer
+from femtoscience.data.loader import compute_position_and_doc_ids
+from femtoscience.eval_core import evaluate_core_bundle, format_core_table
+from femtoscience.infer import generate_cached, generate_mtp_speculative
+from femtoscience.model import FemtoScienceMoE, ModelConfig
+from femtoscience.tokenizer import FemtoScienceTokenizer
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _make_smoke_model(*, use_mtp: bool = True, seed: int = 123) -> SciGalMoE:
+def _make_smoke_model(*, use_mtp: bool = True, seed: int = 123) -> FemtoScienceMoE:
     torch.manual_seed(seed)
     cfg = ModelConfig.from_toml(ROOT / "configs" / "models.toml", "smoke", use_mtp=use_mtp, seq_len=64)
-    model = SciGalMoE(cfg)
+    model = FemtoScienceMoE(cfg)
     model.eval()
     return model
 
@@ -142,10 +142,10 @@ def test_eval_core_bundle_end_to_end(tmp_path: Path) -> None:
         "Paris is the capital of France. Berlin is the capital of Germany.",
         "Complete sequence: A B C",
     ]
-    tok = SciGalTokenizer.train(docs, vocab_size=1024, mode="modality_aware", min_frequency=1)
+    tok = FemtoScienceTokenizer.train(docs, vocab_size=1024, mode="modality_aware", min_frequency=1)
     # Match tokenizer vocab_size (1024)
     cfg = ModelConfig.from_toml(ROOT / "configs" / "models.toml", "smoke", vocab_size=tok.vocab_size, use_mtp=False)
-    model = SciGalMoE(cfg)
+    model = FemtoScienceMoE(cfg)
     model.eval()
 
     bundle = tmp_path / "eval_bundle"
@@ -237,12 +237,12 @@ def test_forward_norm_hidden_parity() -> None:
 
 @torch.no_grad()
 def test_context_extension_state_dict_and_prebuilt_doc_masks() -> None:
-    from scigal.model import _build_doc_mask
+    from femtoscience.model import _build_doc_mask
 
     cfg_short = ModelConfig.from_toml(ROOT / "configs" / "models.toml", "smoke", seq_len=64, use_mtp=True)
     cfg_long = ModelConfig.from_toml(ROOT / "configs" / "models.toml", "smoke", seq_len=128, use_mtp=True)
-    m_short = SciGalMoE(cfg_short)
-    m_long = SciGalMoE(cfg_long)
+    m_short = FemtoScienceMoE(cfg_short)
+    m_long = FemtoScienceMoE(cfg_long)
     m_long.load_state_dict(m_short.state_dict(), strict=True)
     m_long.eval()
 
@@ -276,7 +276,7 @@ def test_evaluate_domains_chunked_ce_and_doc_mask(tmp_path: Path) -> None:
     import numpy as np
     import torch.nn.functional as F
 
-    from scigal.eval import evaluate_domains
+    from femtoscience.eval import evaluate_domains
 
     model = _make_smoke_model(use_mtp=False, seed=42)
     eos_id = 3

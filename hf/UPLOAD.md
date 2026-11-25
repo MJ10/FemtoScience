@@ -13,11 +13,11 @@ One model repo with the final base model on `main` and the intermediate stages o
 Each directory is ~2.1 GB (bf16 trunk ~1.96 GB + MTP head ~27 MB + tokenizer/remote code).
 
 ```bash
-REPO=TODO_ORG/SciGal-1B-MoE         # decide org / name
-ROOT=/path/to/scigal_release/hf      # directory with stage1/ stage2a/ stage2b/ stage3/
+REPO=mokshjain/FemtoScience         # decide org / name
+ROOT=/path/to/femtoscience_release/hf      # directory with stage1/ stage2a/ stage2b/ stage3/
 
 # 0) model cards (README.md per revision) + refreshed checksums
-python scripts/render_model_cards.py --release-root "$ROOT" --repo "$REPO" --code-url TODO_GITHUB_URL
+python scripts/render_model_cards.py --release-root "$ROOT" --repo "$REPO" --code-url https://github.com/MJ10/FemtoScience
 
 # 1) create the repo (private first; flip to public after checking it)
 hf auth login

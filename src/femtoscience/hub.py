@@ -1,15 +1,15 @@
-"""Load SciGal weights from a native training checkpoint (.pt) or a release directory.
+"""Load FemtoScience weights from a native training checkpoint (.pt) or a release directory.
 
-A *release directory* is what ``python -m scigal.convert`` writes (and what is uploaded to the
+A *release directory* is what ``python -m femtoscience.convert`` writes (and what is uploaded to the
 Hugging Face Hub)::
 
     config.json            # ModelConfig fields + HF auto_map metadata
     model.safetensors      # trunk weights (bf16; MoE routing biases kept in fp32)
     mtp.safetensors        # optional MTP-1 head (for speculative decoding / continued pretraining)
-    tokenizer.json         # SciGal modality-aware 65k tokenizer
-    scigal_meta.json       # tokenizer mode metadata
+    tokenizer.json         # FemtoScience modality-aware 65k tokenizer
+    femtoscience_meta.json       # tokenizer mode metadata
 
-``load_pretrained`` accepts either form and returns a native :class:`scigal.model.SciGalMoE`.
+``load_pretrained`` accepts either form and returns a native :class:`femtoscience.model.FemtoScienceMoE`.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from typing import Any
 
 import torch
 
-from scigal.model import ModelConfig, SciGalMoE
+from femtoscience.model import FemtoScienceMoE, ModelConfig
 
 _CFG_FIELDS = {f.name for f in dataclasses.fields(ModelConfig)}
 
@@ -55,7 +55,7 @@ def split_state_dict(
 
 def _load_release_dir(
     path: Path, device: str | torch.device, *, load_mtp: bool
-) -> tuple[SciGalMoE, dict[str, Any]]:
+) -> tuple[FemtoScienceMoE, dict[str, Any]]:
     from safetensors.torch import load_file
 
     meta = json.loads((path / "config.json").read_text())
@@ -64,7 +64,7 @@ def _load_release_dir(
     cfg = config_from_dict(meta, use_mtp=use_mtp)
     if torch.device(device).type != "cuda":
         cfg = dataclasses.replace(cfg, use_grouped_mm=False)
-    model = SciGalMoE(cfg)
+    model = FemtoScienceMoE(cfg)
     sd = load_file(str(path / TRUNK_FILE))
     if use_mtp:
         sd.update(load_file(str(path / MTP_FILE)))
@@ -75,7 +75,7 @@ def _load_release_dir(
     return model.to(device), meta
 
 
-def cast_for_inference(model: SciGalMoE, dtype: torch.dtype) -> SciGalMoE:
+def cast_for_inference(model: FemtoScienceMoE, dtype: torch.dtype) -> FemtoScienceMoE:
     """Cast weights to ``dtype`` but keep MoE routing biases (``e_bias``) in fp32, as in training."""
     model.to(dtype)
     for mod in model.modules():
@@ -89,8 +89,8 @@ def load_pretrained(
     device: str | torch.device = "cpu",
     *,
     load_mtp: bool = True,
-) -> tuple[SciGalMoE, dict[str, Any]]:
-    """Load a SciGal model from a ``.pt`` training checkpoint or a release directory.
+) -> tuple[FemtoScienceMoE, dict[str, Any]]:
+    """Load a FemtoScience model from a ``.pt`` training checkpoint or a release directory.
 
     Returns ``(model, metadata)``. For ``.pt`` files the metadata is the checkpoint dict minus
     the model/optimizer tensors; for release dirs it is the parsed ``config.json``.
@@ -102,7 +102,7 @@ def load_pretrained(
     cfg = config_from_dict(ckpt["model_cfg"])
     if torch.device(device).type != "cuda":
         cfg = dataclasses.replace(cfg, use_grouped_mm=False)
-    model = SciGalMoE(cfg)
+    model = FemtoScienceMoE(cfg)
     model.load_state_dict(ckpt["model"])
     meta = {k: v for k, v in ckpt.items() if k not in {"model", "optimizer"}}
     return model.to(device), meta

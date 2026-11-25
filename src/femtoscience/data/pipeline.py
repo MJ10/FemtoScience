@@ -16,13 +16,13 @@ from typing import Any
 
 import numpy as np
 
-from scigal.data.prepare import (
+from femtoscience.data.prepare import (
     _check_hf_download_budget,
     _is_val_doc,
     _iter_local_records,
 )
-from scigal.formatters import format_record
-from scigal.tokenizer import SciGalTokenizer
+from femtoscience.formatters import format_record
+from femtoscience.tokenizer import FemtoScienceTokenizer
 
 
 def _load_recipe(path: Path) -> dict[str, Any]:
@@ -136,8 +136,8 @@ def cmd_train_tokenizers(recipe_path: Path, *, force: bool = False) -> dict[str,
 
     vocab_size = int(recipe["tokenizer"]["vocab_size"])
     tok_root = wdir / "tokenizers"
-    modal_dir = tok_root / "scigal_65k_modal"
-    plain_dir = tok_root / "scigal_65k_plain"
+    modal_dir = tok_root / "femtoscience_65k_modal"
+    plain_dir = tok_root / "femtoscience_65k_plain"
 
     def _iter_texts() -> Iterable[str]:
         with sample_file.open("r", encoding="utf-8") as f:
@@ -146,17 +146,17 @@ def cmd_train_tokenizers(recipe_path: Path, *, force: bool = False) -> dict[str,
 
     if force or not (modal_dir / "tokenizer.json").exists():
         print("Training modality_aware 65k tokenizer...", flush=True)
-        tok_modal = SciGalTokenizer.train(_iter_texts(), vocab_size=vocab_size, mode="modality_aware")
+        tok_modal = FemtoScienceTokenizer.train(_iter_texts(), vocab_size=vocab_size, mode="modality_aware")
         tok_modal.save(modal_dir)
     else:
-        tok_modal = SciGalTokenizer.load(modal_dir)
+        tok_modal = FemtoScienceTokenizer.load(modal_dir)
 
     if force or not (plain_dir / "tokenizer.json").exists():
         print("Training plain_bpe 65k tokenizer...", flush=True)
-        tok_plain = SciGalTokenizer.train(_iter_texts(), vocab_size=vocab_size, mode="plain_bpe")
+        tok_plain = FemtoScienceTokenizer.train(_iter_texts(), vocab_size=vocab_size, mode="plain_bpe")
         tok_plain.save(plain_dir)
     else:
-        tok_plain = SciGalTokenizer.load(plain_dir)
+        tok_plain = FemtoScienceTokenizer.load(plain_dir)
 
     by_dom: dict[str, list[str]] = defaultdict(list)
     with sample_file.open("r", encoding="utf-8") as f:
@@ -215,7 +215,7 @@ def _build_one_domain(
         return json.loads(manifest_path.read_text())
 
     print(f"[build:start] {domain} (scale={scale})", flush=True)
-    tok = SciGalTokenizer.load(tok_dir)
+    tok = FemtoScienceTokenizer.load(tok_dir)
     if tok.vocab_size > 65536:
         raise ValueError(f"vocab_size={tok.vocab_size} exceeds uint16")
     domain_dir.mkdir(parents=True, exist_ok=True)
@@ -423,7 +423,7 @@ def cmd_build_shards(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="SciGal multi-source data pipeline")
+    parser = argparse.ArgumentParser(description="FemtoScience multi-source data pipeline")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     for name in ("sample-tokenizer", "train-tokenizers", "build-shards", "all"):
@@ -464,7 +464,7 @@ def main() -> None:
         cmd_train_tokenizers(args.recipe, force=args.force)
         cmd_build_shards(
             args.recipe,
-            tokenizer_dir=wdir / "tokenizers" / "scigal_65k_modal",
+            tokenizer_dir=wdir / "tokenizers" / "femtoscience_65k_modal",
             out_dir=wdir / "ablation_v1_modal",
             scale=1.0,
             shard_tokens=50_000_000,
@@ -473,7 +473,7 @@ def main() -> None:
         )
         cmd_build_shards(
             args.recipe,
-            tokenizer_dir=wdir / "tokenizers" / "scigal_65k_plain",
+            tokenizer_dir=wdir / "tokenizers" / "femtoscience_65k_plain",
             out_dir=wdir / "ablation_v1_plain",
             scale=0.25,
             shard_tokens=50_000_000,

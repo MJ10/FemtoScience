@@ -1,4 +1,4 @@
-"""Minimal, efficient DDP + bf16 + torch.compile training loop for SciGal MoE."""
+"""Minimal, efficient DDP + bf16 + torch.compile training loop for FemtoScience MoE."""
 
 from __future__ import annotations
 
@@ -17,11 +17,11 @@ import torch.distributed as dist
 from torch.distributed.algorithms.ddp_comm_hooks import default_hooks
 from torch.nn.parallel import DistributedDataParallel as DDP
 
-from scigal.data.loader import MultiDomainDataLoader, PrefetchingMultiDomainLoader
-from scigal.eval import evaluate_domains, format_eval_table
-from scigal.model import ModelConfig, SciGalMoE, _build_doc_mask
-from scigal.optim import build_optimizer, wsd_lr_multiplier
-from scigal.tokenizer import SciGalTokenizer
+from femtoscience.data.loader import MultiDomainDataLoader, PrefetchingMultiDomainLoader
+from femtoscience.eval import evaluate_domains, format_eval_table
+from femtoscience.model import FemtoScienceMoE, ModelConfig, _build_doc_mask
+from femtoscience.optim import build_optimizer, wsd_lr_multiplier
+from femtoscience.tokenizer import FemtoScienceTokenizer
 
 
 def _setup_dist() -> tuple[int, int, int, torch.device]:
@@ -50,7 +50,7 @@ def _save_checkpoint(
     path: Path,
     *,
     step: int,
-    raw_model: SciGalMoE,
+    raw_model: FemtoScienceMoE,
     optimizer: torch.optim.Optimizer,
     args_dict: dict[str, Any],
 ) -> None:
@@ -68,9 +68,9 @@ def _save_checkpoint(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Train SciGal MoE")
+    parser = argparse.ArgumentParser(description="Train FemtoScience MoE")
     parser.add_argument("--model-config", type=Path, default=Path("configs/models.toml"))
-    parser.add_argument("--model-preset", type=str, default="scigal_1b_moe")
+    parser.add_argument("--model-preset", type=str, default="femtoscience_1b_moe")
     parser.add_argument("--data-config", type=Path, default=Path("configs/data_mix.toml"))
     parser.add_argument("--stage", type=str, default="ablation_2b")
     parser.add_argument("--eval-stage", type=str, default=None)
@@ -111,7 +111,7 @@ def main() -> None:
     parser.add_argument("--init-from", type=Path, default=None, help="Fallback checkpoint for stage transitions")
     parser.add_argument("--compile", action="store_true")
     parser.add_argument("--wandb", action="store_true")
-    parser.add_argument("--wandb-project", type=str, default="scigal")
+    parser.add_argument("--wandb-project", type=str, default="femtoscience")
     parser.add_argument("--run-name", type=str, default=None)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
@@ -167,9 +167,9 @@ def main() -> None:
         rank=rank,
         world_size=world_size,
     )
-    tokenizer = SciGalTokenizer.load(args.tokenizer) if args.tokenizer else None
+    tokenizer = FemtoScienceTokenizer.load(args.tokenizer) if args.tokenizer else None
 
-    raw_model = SciGalMoE(cfg).to(device)
+    raw_model = FemtoScienceMoE(cfg).to(device)
     optimizer = build_optimizer(
         raw_model,
         lr=args.lr,
@@ -224,7 +224,7 @@ def main() -> None:
     if is_master:
         args.run_dir.mkdir(parents=True, exist_ok=True)
         print(
-            f"SciGalMoE preset={args.model_preset} device={device} world_size={world_size} "
+            f"FemtoScienceMoE preset={args.model_preset} device={device} world_size={world_size} "
             f"total_params={pcounts['total']/1e6:.2f}M active_compute={pcounts['active_compute']/1e6:.2f}M "
             f"opt={args.optimizer} mtp={cfg.use_mtp} gate={cfg.attn_gate}",
             flush=True,

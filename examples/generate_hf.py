@@ -1,4 +1,4 @@
-"""Load SciGal-1B-MoE through transformers' remote-code path (no scigal install needed).
+"""Load FemtoScience through transformers' remote-code path (no femtoscience install needed).
 
     pip install torch transformers safetensors tokenizers
     python examples/generate_hf.py --model <hf-repo-id-or-local-dir> [--revision stage1-185B]

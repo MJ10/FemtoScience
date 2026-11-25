@@ -2,7 +2,7 @@
 
 tokenizer -> uint16 shards -> 2-stage WSD training (4K-style stage, then a longer-context
 doc-masked cooldown with frozen MoE biases) -> .pt checkpoint -> bf16 safetensors release
-dir -> reload with scigal.hub and through the standalone HF remote code.
+dir -> reload with femtoscience.hub and through the standalone HF remote code.
 """
 
 from __future__ import annotations
@@ -14,19 +14,19 @@ from pathlib import Path
 import pytest
 import torch
 
-from scigal import train as train_mod
-from scigal.convert import convert_checkpoint, sanitize_args
-from scigal.data.prepare import _iter_synthetic_smoke_records, prepare_domain_shards
-from scigal.hub import load_pretrained, split_state_dict
-from scigal.model import ModelConfig, SciGalMoE
-from scigal.tokenizer import SciGalTokenizer
+from femtoscience import train as train_mod
+from femtoscience.convert import convert_checkpoint, sanitize_args
+from femtoscience.data.prepare import _iter_synthetic_smoke_records, prepare_domain_shards
+from femtoscience.hub import load_pretrained, split_state_dict
+from femtoscience.model import FemtoScienceMoE, ModelConfig
+from femtoscience.tokenizer import FemtoScienceTokenizer
 
 ROOT = Path(__file__).resolve().parents[1]
 DOMAINS = ("papers", "chemistry", "proteins", "dna")
 
 
-def test_scigal_1b_moe_param_counts() -> None:
-    cfg = ModelConfig.from_toml(ROOT / "configs" / "models.toml", "scigal_1b_moe")
+def test_femtoscience_1b_moe_param_counts() -> None:
+    cfg = ModelConfig.from_toml(ROOT / "configs" / "models.toml", "femtoscience_1b_moe")
     pc = cfg.param_counts()
     assert round(pc["total"] / 1e6, 2) == 994.04
     assert round(pc["total_no_mtp"] / 1e6, 2) == 980.41
@@ -56,7 +56,7 @@ def _build_tiny_corpus(tmp_path: Path) -> tuple[Path, Path]:
         for r in _iter_synthetic_smoke_records(d, 20)
     ]
     docs += ["[START_AMINO]MKTVRQERLKSIV[END_AMINO]", "[START_DNA]ATGCGATACGCT[END_DNA]"]
-    tok = SciGalTokenizer.train([str(x) for x in docs if x], vocab_size=2048, mode="modality_aware", min_frequency=1)
+    tok = FemtoScienceTokenizer.train([str(x) for x in docs if x], vocab_size=2048, mode="modality_aware", min_frequency=1)
     tok_dir = tmp_path / "tokenizer"
     tok.save(tok_dir)
     data_root = tmp_path / "data"
@@ -83,7 +83,7 @@ def _write_mix(tmp_path: Path) -> Path:
 
 
 def _run_train(monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> None:
-    monkeypatch.setattr(sys, "argv", ["scigal.train", *argv])
+    monkeypatch.setattr(sys, "argv", ["femtoscience.train", *argv])
     train_mod.main()
 
 
@@ -141,9 +141,9 @@ def test_two_stage_train_convert_and_reload(tmp_path: Path, monkeypatch: pytest.
         "model.safetensors",
         "mtp.safetensors",
         "config.json",
-        "modeling_scigal.py",
-        "configuration_scigal.py",
-        "tokenization_scigal.py",
+        "modeling_femtoscience.py",
+        "configuration_femtoscience.py",
+        "tokenization_femtoscience.py",
         "tokenizer.json",
         "tokenizer_config.json",
         "training_metadata.json",
@@ -168,7 +168,7 @@ def test_two_stage_train_convert_and_reload(tmp_path: Path, monkeypatch: pytest.
     # Reload (trunk + MTP) and compare against the original weights cast to bf16.
     model, _ = load_pretrained(out, "cpu")
     assert model.mtp is not None
-    ref = SciGalMoE(ModelConfig(**{**ckpt["model_cfg"], "use_grouped_mm": False}))
+    ref = FemtoScienceMoE(ModelConfig(**{**ckpt["model_cfg"], "use_grouped_mm": False}))
     trunk, mtp = split_state_dict(ckpt["model"])
     ref.load_state_dict({**trunk, **mtp})
     x = torch.randint(0, model.cfg.vocab_size, (2, 40))
@@ -184,9 +184,9 @@ def test_two_stage_train_convert_and_reload(tmp_path: Path, monkeypatch: pytest.
         assert torch.equal(v, ckpt["model"][k]), k
 
     # Greedy generation runs from the release dir.
-    from scigal.infer import generate_cached
+    from femtoscience.infer import generate_cached
 
-    tok = SciGalTokenizer.load(out)
+    tok = FemtoScienceTokenizer.load(out)
     prompt = tok.encode("Protein [START_AMINO]MKT", add_bos=False)
     gen = generate_cached(model.eval(), [prompt], max_new_tokens=5, temperature=0.0, device="cpu")
     assert len(gen) == 1 and 1 <= len(gen[0]) <= 5
@@ -196,7 +196,7 @@ def test_transformers_remote_code_matches_native(tmp_path: Path) -> None:
     transformers = pytest.importorskip("transformers")
     import dataclasses
 
-    tok = SciGalTokenizer.train(
+    tok = FemtoScienceTokenizer.train(
         ["Aspirin [START_SMILES]CC(=O)Oc1ccccc1C(=O)O[END_SMILES] is an analgesic.", "[START_DNA]ATGC[END_DNA]"] * 4,
         vocab_size=2048,
         mode="modality_aware",
@@ -205,7 +205,7 @@ def test_transformers_remote_code_matches_native(tmp_path: Path) -> None:
     tok.save(tmp_path / "tok")
     torch.manual_seed(3)
     cfg = ModelConfig.from_toml(ROOT / "configs" / "models.toml", "smoke", vocab_size=tok.vocab_size, use_grouped_mm=False)
-    model = SciGalMoE(cfg)
+    model = FemtoScienceMoE(cfg)
     with torch.no_grad():  # trained-like, near-tied routing biases
         for name, buf in model.named_buffers():
             if name.endswith("e_bias"):
@@ -234,7 +234,7 @@ def test_transformers_remote_code_matches_native(tmp_path: Path) -> None:
     assert biases and all(b.dtype == torch.float32 for b in biases)
     assert hf_bf16.lm_head.weight.dtype == torch.bfloat16
 
-    from scigal.hub import cast_for_inference
+    from femtoscience.hub import cast_for_inference
 
     native_bf16 = cast_for_inference(native, torch.bfloat16)
     assert all(b.dtype == torch.float32 for n, b in native_bf16.named_buffers() if n.endswith("e_bias"))

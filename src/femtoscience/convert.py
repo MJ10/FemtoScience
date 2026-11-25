@@ -1,26 +1,26 @@
-"""Convert a native SciGal training checkpoint (.pt with optimizer state) into a release directory.
+"""Convert a native FemtoScience training checkpoint (.pt with optimizer state) into a release directory.
 
 Output (bf16 safetensors, no optimizer state)::
 
     out_dir/
       model.safetensors        trunk weights (bf16, MoE e_bias in fp32)
-      mtp.safetensors          MTP-1 head (bf16), loadable with scigal.hub.load_pretrained
+      mtp.safetensors          MTP-1 head (bf16), loadable with femtoscience.hub.load_pretrained
       config.json              ModelConfig + HF auto_map (trust_remote_code)
-      configuration_scigal.py  \
-      modeling_scigal.py        > standalone HF remote code (no scigal install needed)
-      tokenization_scigal.py   /
-      tokenizer.json, tokenizer_config.json, scigal_meta.json, generation_config.json
+      configuration_femtoscience.py  \
+      modeling_femtoscience.py        > standalone HF remote code (no femtoscience install needed)
+      tokenization_femtoscience.py   /
+      tokenizer.json, tokenizer_config.json, femtoscience_meta.json, generation_config.json
       training_metadata.json   stage, step, tokens, and sanitized training hyperparameters
       checksums.sha256
 
 Usage::
 
-    python -m scigal.convert --ckpt runs/scigal_1b_s3/step_0019073.pt \
+    python -m femtoscience.convert --ckpt runs/femtoscience_s3/step_0019073.pt \
         --tokenizer data/corpus_v1_modal/tokenizer --out-dir release/stage3 \
         --stage stage3_cooldown --cumulative-tokens 250e9
 
 The checkpoint is memory-mapped, so peak RAM is roughly 3x the fp32 model size (~12 GB for
-SciGal-1B-MoE) rather than the full ~8.5 GB checkpoint plus copies.
+FemtoScience) rather than the full ~8.5 GB checkpoint plus copies.
 """
 
 from __future__ import annotations
@@ -35,10 +35,10 @@ from typing import Any
 
 import torch
 
-from scigal.export_hf import export_hf_from_model
-from scigal.hub import MTP_FILE, TRUNK_FILE, config_from_dict, load_pretrained, split_state_dict
-from scigal.model import SciGalMoE
-from scigal.tokenizer import SciGalTokenizer
+from femtoscience.export_hf import export_hf_from_model
+from femtoscience.hub import MTP_FILE, TRUNK_FILE, config_from_dict, load_pretrained, split_state_dict
+from femtoscience.model import FemtoScienceMoE
+from femtoscience.tokenizer import FemtoScienceTokenizer
 
 # Training-run arguments that are pure hyperparameters (safe to publish). Paths, run names,
 # W&B settings and resume bookkeeping are dropped.
@@ -67,8 +67,15 @@ _PUBLIC_ARGS = (
 )
 
 
+# The released run was trained before the project was renamed to FemtoScience.
+_LEGACY_NAMES = {"scigal_1b_moe": "femtoscience_1b_moe"}
+
+
 def sanitize_args(args: dict[str, Any]) -> dict[str, Any]:
-    return {k: args[k] for k in _PUBLIC_ARGS if k in args}
+    out = {k: args[k] for k in _PUBLIC_ARGS if k in args}
+    if isinstance(out.get("model_preset"), str):
+        out["model_preset"] = _LEGACY_NAMES.get(out["model_preset"], out["model_preset"])
+    return out
 
 
 _QUALITY_SAMPLE = (
@@ -82,7 +89,7 @@ _QUALITY_SAMPLE = (
 )
 
 
-def _nll(model: SciGalMoE, ids: torch.Tensor) -> float:
+def _nll(model: FemtoScienceMoE, ids: torch.Tensor) -> float:
     logits = model(ids)["logits"][:, :-1].float()
     return float(torch.nn.functional.cross_entropy(logits.reshape(-1, logits.shape[-1]), ids[:, 1:].reshape(-1)))
 
@@ -111,7 +118,7 @@ def convert_checkpoint(
 
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False, mmap=True)
     cfg = config_from_dict(ckpt["model_cfg"], use_grouped_mm=False)
-    model = SciGalMoE(cfg)
+    model = FemtoScienceMoE(cfg)
     model.load_state_dict(ckpt["model"])
     model.eval()
     step = int(ckpt.get("step", -1))
@@ -119,7 +126,7 @@ def convert_checkpoint(
     native_sd = {k: v.detach().clone() for k, v in model.state_dict().items()}
     del ckpt  # drop the optimizer-state mmap
 
-    tok = SciGalTokenizer.load(tokenizer_dir)
+    tok = FemtoScienceTokenizer.load(tokenizer_dir)
 
     # 1) HF bundle: model.safetensors (trunk only) + config + remote code + tokenizer.
     #    export_hf_from_model verifies tokenizer round-trips and HF-vs-native logit parity.
@@ -130,11 +137,13 @@ def convert_checkpoint(
     finally:
         sys.dont_write_bytecode = dont_write
         shutil.rmtree(out_dir / "__pycache__", ignore_errors=True)
-    meta_src = Path(tokenizer_dir) / "scigal_meta.json"
-    if meta_src.exists():
-        shutil.copy2(meta_src, out_dir / "scigal_meta.json")
+    for meta_name in ("femtoscience_meta.json", "scigal_meta.json"):  # second: pre-rename tokenizer dirs
+        meta_src = Path(tokenizer_dir) / meta_name
+        if meta_src.exists():
+            shutil.copy2(meta_src, out_dir / "femtoscience_meta.json")
+            break
 
-    # 2) MTP-1 head as a side file (HF remote code ignores it; scigal.hub loads it).
+    # 2) MTP-1 head as a side file (HF remote code ignores it; femtoscience.hub loads it).
     trunk_sd, mtp_sd = split_state_dict(native_sd)
     if keep_mtp and mtp_sd:
         from safetensors.torch import save_file
@@ -142,11 +151,11 @@ def convert_checkpoint(
         save_file(mtp_sd, str(out_dir / MTP_FILE), metadata={"format": "pt"})
     report["mtp_tensors"] = len(mtp_sd) if keep_mtp else 0
 
-    # 3) Native round-trip: release dir -> scigal.hub -> logits match the bf16-cast original.
+    # 3) Native round-trip: release dir -> femtoscience.hub -> logits match the bf16-cast original.
     if verify:
         reloaded, _ = load_pretrained(out_dir, "cpu", load_mtp=keep_mtp)
         reloaded = reloaded.float().eval()
-        ref = SciGalMoE(cfg)
+        ref = FemtoScienceMoE(cfg)
         ref.load_state_dict({**trunk_sd, **(mtp_sd if cfg.use_mtp else {})})
         ref = ref.float().eval()
         torch.manual_seed(0)
@@ -168,12 +177,12 @@ def convert_checkpoint(
         assert abs(nll_bf16 - nll_fp32) < 0.05, f"bf16 release changes sample NLL by {nll_bf16 - nll_fp32:.4f}"
 
     pcounts = cfg.param_counts()
-    # world_size is not stored in the checkpoint (SciGal-1B-MoE was trained on 8 GPUs).
+    # world_size is not stored in the checkpoint (FemtoScience was trained on 8 GPUs).
     tokens_per_step = None
     if world_size and {"batch_size", "grad_accum"} <= train_args.keys():
         tokens_per_step = train_args["batch_size"] * train_args["grad_accum"] * cfg.seq_len * world_size
     meta = {
-        "model": "SciGal-1B-MoE",
+        "model": "FemtoScience",
         "stage": stage or train_args.get("stage"),
         "step": step,
         "cumulative_train_tokens": int(cumulative_tokens) if cumulative_tokens else None,
@@ -200,7 +209,7 @@ def convert_checkpoint(
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="Convert a SciGal .pt checkpoint to a bf16 safetensors release dir")
+    p = argparse.ArgumentParser(description="Convert a FemtoScience .pt checkpoint to a bf16 safetensors release dir")
     p.add_argument("--ckpt", type=Path, required=True)
     p.add_argument("--tokenizer", type=Path, required=True)
     p.add_argument("--out-dir", type=Path, required=True)

@@ -16,10 +16,10 @@ import torch
 import torch.nn.functional as F
 import yaml
 
-from scigal.data.loader import compute_position_ids
-from scigal.eval import load_model_from_checkpoint
-from scigal.model import SciGalMoE
-from scigal.tokenizer import SciGalTokenizer
+from femtoscience.data.loader import compute_position_ids
+from femtoscience.eval import load_model_from_checkpoint
+from femtoscience.model import FemtoScienceMoE
+from femtoscience.tokenizer import FemtoScienceTokenizer
 
 
 def load_random_baselines(meta_csv: Path) -> dict[str, float]:
@@ -118,7 +118,7 @@ def _finalize_span(
 
 
 def _encode_prompt_span(
-    tokenizer: SciGalTokenizer,
+    tokenizer: FemtoScienceTokenizer,
     *,
     prefix_text: str,
     context_text: str,
@@ -141,7 +141,7 @@ def _encode_prompt_span(
 def _prepare_task_records(
     task: dict[str, Any],
     items: list[dict[str, Any]],
-    tokenizer: SciGalTokenizer,
+    tokenizer: FemtoScienceTokenizer,
     *,
     max_seq_len: int,
     prefix_ids: list[int],
@@ -224,8 +224,8 @@ def _prepare_task_records(
 
 @torch.no_grad()
 def evaluate_core_bundle(
-    model: SciGalMoE,
-    tokenizer: SciGalTokenizer,
+    model: FemtoScienceMoE,
+    tokenizer: FemtoScienceTokenizer,
     bundle_dir: Path,
     *,
     prefix_mode: str = "none",
@@ -236,7 +236,7 @@ def evaluate_core_bundle(
     compile_model: bool = False,
     verbose: bool = True,
 ) -> dict[str, Any]:
-    """Evaluate SciGalMoE across the CORE ICL suite and compute centered composite score."""
+    """Evaluate FemtoScienceMoE across the CORE ICL suite and compute centered composite score."""
     dev = torch.device(device)
     was_training = model.training
     model.eval()
@@ -388,14 +388,14 @@ def format_core_table(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Evaluate SciGalMoE on the 22-task CORE eval_bundle (DCLM / nanochat format)")
+    parser = argparse.ArgumentParser(description="Evaluate FemtoScienceMoE on the 22-task CORE eval_bundle (DCLM / nanochat format)")
     parser.add_argument("--ckpt", type=Path, required=True)
     parser.add_argument("--tokenizer", type=Path, required=True)
     parser.add_argument(
         "--bundle-dir",
         type=Path,
-        default=Path(os.environ.get("SCIGAL_EVAL_BUNDLE", "eval_bundle")),
-        help="CORE eval_bundle directory (default: $SCIGAL_EVAL_BUNDLE or ./eval_bundle)",
+        default=Path(os.environ.get("FEMTOSCIENCE_EVAL_BUNDLE", "eval_bundle")),
+        help="CORE eval_bundle directory (default: $FEMTOSCIENCE_EVAL_BUNDLE or ./eval_bundle)",
     )
     parser.add_argument("--prefix-mode", choices=["none", "eos"], default="none")
     parser.add_argument("--batch-size", type=int, default=32)
@@ -409,7 +409,7 @@ def main() -> None:
     args = parser.parse_args()
 
     model, ckpt = load_model_from_checkpoint(args.ckpt, args.device)
-    tok = SciGalTokenizer.load(args.tokenizer)
+    tok = FemtoScienceTokenizer.load(args.tokenizer)
     ref_csv = args.ref_csv or (args.bundle_dir / "openai-community-gpt2-xl.csv")
     task_filter = set(args.tasks) if args.tasks else None
 

@@ -17,14 +17,14 @@ import torch.nn.functional as F
 from torch.distributed.algorithms.ddp_comm_hooks import default_hooks
 from torch.nn.parallel import DistributedDataParallel as DDP
 
-from scigal.data.loader import (
+from femtoscience.data.loader import (
     MultiDomainDataLoader,
     PrefetchingMultiDomainLoader,
     compute_position_and_doc_ids,
     compute_position_ids,
 )
-from scigal.model import ModelConfig, MoELayer, RMSNorm, SciGalMoE, chunked_linear_cross_entropy
-from scigal.optim import build_optimizer
+from femtoscience.model import FemtoScienceMoE, ModelConfig, MoELayer, RMSNorm, chunked_linear_cross_entropy
+from femtoscience.optim import build_optimizer
 
 
 def check_grouped_mm_parity(device: torch.device) -> None:
@@ -140,7 +140,7 @@ def check_sdpa_speed(device: torch.device) -> None:
 def check_graph_breaks(preset: str, device: torch.device) -> None:
     torch._dynamo.reset()
     cfg = ModelConfig.from_toml(Path("configs/models.toml"), preset)
-    model = SciGalMoE(cfg).to(device)
+    model = FemtoScienceMoE(cfg).to(device)
     model.train()
     x = torch.randint(0, cfg.vocab_size, (2, 256), device=device)
     y = torch.randint(0, cfg.vocab_size, (2, 256), device=device)
@@ -188,7 +188,7 @@ def bench_preset(
     torch.cuda.empty_cache()
     torch.cuda.reset_peak_memory_stats(device)
     cfg = ModelConfig.from_toml(Path("configs/models.toml"), preset, seq_len=seq_len)
-    raw_model = SciGalMoE(cfg).to(device)
+    raw_model = FemtoScienceMoE(cfg).to(device)
     opt = build_optimizer(raw_model, lr=3e-4, muon_lr=1e-3, optimizer_type="muon_adamw")
     fn: torch.nn.Module = torch.compile(raw_model) if use_compile else raw_model
     if ddp and world_size > 1:
@@ -319,8 +319,8 @@ def _parse_batch_ga(args: argparse.Namespace, preset: str) -> list[tuple[int, in
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Benchmark SciGal MoE throughput and parity")
-    parser.add_argument("--presets", nargs="+", default=["ablation_moe", "scigal_1b_moe"])
+    parser = argparse.ArgumentParser(description="Benchmark FemtoScience MoE throughput and parity")
+    parser.add_argument("--presets", nargs="+", default=["ablation_moe", "femtoscience_1b_moe"])
     parser.add_argument("--batch-sizes", nargs="+", type=int, default=None)
     parser.add_argument("--batch-ga", nargs="+", type=str, default=None, help="Pairs like 8:4 16:2 32:1")
     parser.add_argument("--grad-accum", type=int, default=1)

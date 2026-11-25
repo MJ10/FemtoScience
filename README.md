@@ -1,6 +1,6 @@
-# SciGal-1B-MoE — pretraining release
+# FemtoScience — pretraining release
 
-SciGal-1B-MoE is a small, open, from-scratch scientific language model in the spirit of
+FemtoScience is a small, open, from-scratch scientific language model in the spirit of
 [Galactica](https://arxiv.org/abs/2211.09085): a **994M-total / 229M-active-parameter Mixture-of-Experts**
 transformer with a **modality-aware 65k tokenizer** (atomic amino-acid / nucleotide / SMILES / SELFIES
 tokens), pretrained on **250B tokens** in three stages that extend the context from **4K to 16K**.
@@ -11,16 +11,16 @@ tokenizer → corpus sharding → Stage 1 pretrain → Stage 2a/2b midtrain → 
 
 | | |
 |---|---|
-| Weights | `TODO_ORG/SciGal-1B-MoE` on the Hugging Face Hub — `main` = Stage 3 (final base, 16K); revisions `stage1-185B`, `stage2a-215B`, `stage2b-230B` |
+| Weights | `mokshjain/FemtoScience` on the Hugging Face Hub — `main` = Stage 3 (final base, 16K); revisions `stage1-185B`, `stage2a-215B`, `stage2b-230B` |
 | Final 16K val BPB (8 domains) | **0.6494** (loss 1.5027 nats/token, PPL 4.49) |
 | CORE (22 tasks, centered) | **0.2510** |
-| License | **TODO** — see [LICENSE](LICENSE) |
+| License | MIT (code and weights) — see [LICENSE](LICENSE) |
 
 ---
 
 ## Architecture
 
-| | SciGal-1B-MoE (`configs/models.toml: scigal_1b_moe`) |
+| | FemtoScience (`configs/models.toml: femtoscience_1b_moe`) |
 |---|---|
 | Parameters | 994.04M total (980.41M without the MTP head) · **229.10M active per token** (161.99M non-embedding) |
 | Layers / width | 16 layers, `d_model=1024` |
@@ -32,7 +32,7 @@ tokenizer → corpus sharding → Stage 1 pretrain → Stage 2a/2b midtrain → 
 | Context | 4,096 (Stages 1–2a) → 16,384 (Stages 2b–3) with packed-document masking (FlexAttention) |
 
 The MTP head is used only as a training signal and for optional lossless speculative decoding
-(`scigal.infer.generate_mtp_speculative`); the HF bundle ships it as a separate `mtp.safetensors`.
+(`femtoscience.infer.generate_mtp_speculative`); the HF bundle ships it as a separate `mtp.safetensors`.
 
 ### Modality-aware tokenizer
 
@@ -70,7 +70,7 @@ with fixed weights (`configs/data_mix.toml`); sources and per-source token caps 
 | **Total** | **116.38** | 185B | 45B | 20B | **250.0** | ~2.15 |
 
 Some sources were read from pre-downloaded local Parquet mirrors (`kind = "local"` entries, rooted at
-`$SCIGAL_RAW_DIR`). **TODO:** document the upstream Hub repository for each local mirror.
+`$FEMTOSCIENCE_RAW_DIR`). **TODO:** document the upstream Hub repository for each local mirror.
 
 ## Training recipe
 
@@ -130,8 +130,8 @@ Progression during Stage 1: 0.169 (25k steps) → 0.198 (50k) → 0.208 (75k) �
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Galactica-125M | 125M | 0.0597 | -0.0029 | 0.4395 | 0.7875 | 0.2643 | 0.1850 | 0.5350 | 0.5900 |
 | Galactica-1.3B | 1,315M | 0.0762 | 0.0202 | 0.4621 | **0.8375** | **0.3240** | **0.2479** | 0.5550 | **0.7450** |
-| SciGal Stage 1 | 229M | 0.2015 | 0.0814 | 0.4543 | 0.2000 | 0.2812 | 0.2258 | **0.5600** | 0.7000 |
-| SciGal Stage 3 | 229M | **0.2260** | **0.1031** | **0.4751** | 0.2250 | 0.3094 | 0.2334 | 0.4050 | 0.7000 |
+| FemtoScience Stage 1 | 229M | 0.2015 | 0.0814 | 0.4543 | 0.2000 | 0.2812 | 0.2258 | **0.5600** | 0.7000 |
+| FemtoScience Stage 3 | 229M | **0.2260** | **0.1031** | **0.4751** | 0.2250 | 0.3094 | 0.2334 | 0.4050 | 0.7000 |
 
 **TODO:** the multimodal evaluation harness behind this table is not part of this release yet; the
 numbers are reported from the project's evaluation logs.
@@ -159,25 +159,25 @@ Native loader (works for a release directory, a Hub repo, or a raw training `.pt
 
 ```python
 import torch
-from scigal.hub import cast_for_inference, load_pretrained
-from scigal.infer import generate_cached
-from scigal.tokenizer import SciGalTokenizer
+from femtoscience.hub import cast_for_inference, load_pretrained
+from femtoscience.infer import generate_cached
+from femtoscience.tokenizer import FemtoScienceTokenizer
 
-path = "path/to/stage3"                       # or huggingface_hub.snapshot_download("TODO_ORG/SciGal-1B-MoE")
+path = "path/to/stage3"                       # or huggingface_hub.snapshot_download("mokshjain/FemtoScience")
 model, _ = load_pretrained(path, "cuda")
 model = cast_for_inference(model, torch.bfloat16).eval()   # keeps MoE routing biases in fp32
-tok = SciGalTokenizer.load(path)
+tok = FemtoScienceTokenizer.load(path)
 prompt = tok.encode("Aspirin, [START_SMILES]CC(=O)Oc1ccccc1C(=O)O[END_SMILES], is", add_bos=False)
 out = generate_cached(model, [prompt], max_new_tokens=64, eos_id=tok.eos_id, device="cuda")[0]
 print(tok.decode(out))
 ```
 
-Transformers (remote code, no `scigal` install needed): see `examples/generate_hf.py`.
+Transformers (remote code, no `femtoscience` install needed): see `examples/generate_hf.py`.
 
 ```python
 from transformers import AutoModelForCausalLM, AutoTokenizer
-tok = AutoTokenizer.from_pretrained("TODO_ORG/SciGal-1B-MoE", trust_remote_code=True)
-model = AutoModelForCausalLM.from_pretrained("TODO_ORG/SciGal-1B-MoE", trust_remote_code=True, dtype="bfloat16")
+tok = AutoTokenizer.from_pretrained("mokshjain/FemtoScience", trust_remote_code=True)
+model = AutoModelForCausalLM.from_pretrained("mokshjain/FemtoScience", trust_remote_code=True, dtype="bfloat16")
 ```
 
 The remote code implements `forward()` with a KV cache but not `GenerationMixin`, so use the loop in
@@ -190,29 +190,29 @@ Paths are configured through environment variables; nothing in the code is tied 
 
 | Variable | Meaning |
 |---|---|
-| `SCIGAL_DATA_DIR` | working directory for tokenizer samples, tokenizers and shards |
-| `SCIGAL_RAW_DIR` | root of local Parquet mirrors used by `kind = "local"` sources |
-| `SCIGAL_DATA_ROOT` | the sharded corpus (`$SCIGAL_DATA_DIR/corpus_v1_modal`) |
-| `SCIGAL_TOKENIZER` | tokenizer directory |
-| `SCIGAL_RUNS` | run / checkpoint directory |
-| `SCIGAL_EVAL_BUNDLE` | CORE `eval_bundle` directory |
+| `FEMTOSCIENCE_DATA_DIR` | working directory for tokenizer samples, tokenizers and shards |
+| `FEMTOSCIENCE_RAW_DIR` | root of local Parquet mirrors used by `kind = "local"` sources |
+| `FEMTOSCIENCE_DATA_ROOT` | the sharded corpus (`$FEMTOSCIENCE_DATA_DIR/corpus_v1_modal`) |
+| `FEMTOSCIENCE_TOKENIZER` | tokenizer directory |
+| `FEMTOSCIENCE_RUNS` | run / checkpoint directory |
+| `FEMTOSCIENCE_EVAL_BUNDLE` | CORE `eval_bundle` directory |
 | `SBATCH_EXTRA` | extra `sbatch` flags such as `--account=…` |
 
 1. **Tokenizer** (trained on a ~15k-docs-per-domain sample):
    ```bash
-   python -m scigal.data.pipeline sample-tokenizer --recipe configs/ablation_recipe.toml
-   python -m scigal.data.pipeline train-tokenizers --recipe configs/ablation_recipe.toml
-   # -> $SCIGAL_DATA_DIR/tokenizers/scigal_65k_modal
+   python -m femtoscience.data.pipeline sample-tokenizer --recipe configs/ablation_recipe.toml
+   python -m femtoscience.data.pipeline train-tokenizers --recipe configs/ablation_recipe.toml
+   # -> $FEMTOSCIENCE_DATA_DIR/tokenizers/femtoscience_65k_modal
    ```
 2. **Corpus** (one CPU job per domain; ~15 min – 5 h each with 16 cores):
    ```bash
    for d in papers stem_edu math code chemistry proteins dna agentic; do
-     sbatch $SBATCH_EXTRA scripts/data_job.sh python -m scigal.data.pipeline build-shards \
-       --recipe configs/corpus_v1_recipe.toml --tokenizer $SCIGAL_TOKENIZER \
-       --out-dir $SCIGAL_DATA_DIR/corpus_v1_modal --shard-tokens 100000000 --val-permille 5 \
+     sbatch $SBATCH_EXTRA scripts/data_job.sh python -m femtoscience.data.pipeline build-shards \
+       --recipe configs/corpus_v1_recipe.toml --tokenizer $FEMTOSCIENCE_TOKENIZER \
+       --out-dir $FEMTOSCIENCE_DATA_DIR/corpus_v1_modal --shard-tokens 100000000 --val-permille 5 \
        --domains $d --workers 16 --approve-large-downloads
    done
-   cp -r $SCIGAL_TOKENIZER $SCIGAL_DATA_DIR/corpus_v1_modal/tokenizer
+   cp -r $FEMTOSCIENCE_TOKENIZER $FEMTOSCIENCE_DATA_DIR/corpus_v1_modal/tokenizer
    ```
    Several sources exceed 50 GB; the pipeline refuses them unless `--approve-large-downloads` is set.
 3. **Pretraining** (4 chained Slurm jobs, exact hyperparameters of the released run):
@@ -222,28 +222,28 @@ Paths are configured through environment variables; nothing in the code is tied 
    Single-node local run of any stage: `bash scripts/train_job.sh <train args>` (uses `torchrun`).
 4. **Evaluation**:
    ```bash
-   python -m scigal.eval --ckpt $CKPT --data-root $SCIGAL_DATA_ROOT --tokenizer $SCIGAL_TOKENIZER \
+   python -m femtoscience.eval --ckpt $CKPT --data-root $FEMTOSCIENCE_DATA_ROOT --tokenizer $FEMTOSCIENCE_TOKENIZER \
      --stage ablation_2b --doc-mask --max-batches 2 --batch-size 4                # per-domain BPB
-   python -m scigal.eval_core --ckpt $CKPT --tokenizer $SCIGAL_TOKENIZER --out-json core.json   # CORE
-   python scripts/eval_long_context.py --ckpts $S1 $S3 --tokenizer $SCIGAL_TOKENIZER \
-     --data-root $SCIGAL_DATA_ROOT --out-json long_ctx.json                        # position buckets
+   python -m femtoscience.eval_core --ckpt $CKPT --tokenizer $FEMTOSCIENCE_TOKENIZER --out-json core.json   # CORE
+   python scripts/eval_long_context.py --ckpts $S1 $S3 --tokenizer $FEMTOSCIENCE_TOKENIZER \
+     --data-root $FEMTOSCIENCE_DATA_ROOT --out-json long_ctx.json                        # position buckets
    ```
 5. **Release conversion** (CPU, ~12 GB RAM per checkpoint; drops optimizer state, writes bf16 safetensors,
    verifies HF-vs-native logit parity and bf16-vs-fp32 NLL):
    ```bash
-   python -m scigal.convert --ckpt $SCIGAL_RUNS/scigal_1b_s3/step_0019073.pt \
-     --tokenizer $SCIGAL_TOKENIZER --out-dir out/stage3 --stage stage3_cooldown_16k \
+   python -m femtoscience.convert --ckpt $FEMTOSCIENCE_RUNS/femtoscience_s3/step_0019073.pt \
+     --tokenizer $FEMTOSCIENCE_TOKENIZER --out-dir out/stage3 --stage stage3_cooldown_16k \
      --cumulative-tokens 250e9 --world-size 8
    # or all four stages as one CPU Slurm job:
-   SCIGAL_RELEASE=out sbatch $SBATCH_EXTRA --export=ALL scripts/convert_release_job.sh
+   FEMTOSCIENCE_RELEASE=out sbatch $SBATCH_EXTRA --export=ALL scripts/convert_release_job.sh
    ```
 
 ## Repository layout
 
 ```
 configs/   models.toml (presets incl. `smoke`), data_mix.toml (stage weights), corpus / ablation recipes
-src/scigal/
-  model.py        SciGalMoE: GQA + QK-Norm + G1 gate, MoE (grouped_mm on CUDA), MTP-1, doc-mask, chunked CE
+src/femtoscience/
+  model.py        FemtoScienceMoE: GQA + QK-Norm + G1 gate, MoE (grouped_mm on CUDA), MTP-1, doc-mask, chunked CE
   optim.py        MuonAdamW (2-D + 3-D expert Newton–Schulz, DDP-sharded), WSD / 1_minus_sqrt schedule
   tokenizer.py    modality-aware 65k tokenizer
   formatters.py   per-source record → text formatting (as used to build corpus_v1_modal)
@@ -275,10 +275,10 @@ uv sync --extra hf --extra data && uv run pytest -q && uv run ruff check .
 ## Citation
 
 ```bibtex
-@misc{scigal1bmoe2026,
-  title  = {SciGal-1B-MoE: a small open scientific Mixture-of-Experts language model},
-  author = {TODO},
+@misc{femtoscience2026,
+  title  = {FemtoScience: a small open scientific Mixture-of-Experts language model},
+  author = {Jain, Moksh},
   year   = {2026},
-  note   = {TODO: link}
+  url    = {https://github.com/MJ10/FemtoScience}
 }
 ```

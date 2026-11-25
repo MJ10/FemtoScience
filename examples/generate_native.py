@@ -1,4 +1,4 @@
-"""Generate with a SciGal-1B-MoE release directory (or a native .pt checkpoint) using this repo.
+"""Generate with a FemtoScience release directory (or a native .pt checkpoint) using this repo.
 
     python examples/generate_native.py --model path/to/stage3            # local release dir
     python examples/generate_native.py --model <hf-repo-id> [--revision stage1-185B]
@@ -14,9 +14,9 @@ from pathlib import Path
 
 import torch
 
-from scigal.hub import cast_for_inference, load_pretrained
-from scigal.infer import generate_cached, generate_mtp_speculative
-from scigal.tokenizer import SciGalTokenizer
+from femtoscience.hub import cast_for_inference, load_pretrained
+from femtoscience.infer import generate_cached, generate_mtp_speculative
+from femtoscience.tokenizer import FemtoScienceTokenizer
 
 DEFAULT_PROMPTS = [
     "The Schrödinger equation for a particle in a one-dimensional box",
@@ -52,7 +52,7 @@ def main() -> None:
     model, _ = load_pretrained(path, args.device)
     dtype = torch.bfloat16 if args.device.startswith("cuda") else torch.float32
     model = cast_for_inference(model, dtype).eval()
-    tok = SciGalTokenizer.load(args.tokenizer or (path if path.is_dir() else path.parent))
+    tok = FemtoScienceTokenizer.load(args.tokenizer or (path if path.is_dir() else path.parent))
 
     for prompt in args.prompt or DEFAULT_PROMPTS:
         # Pretraining packed documents as `doc <eos> doc <eos> ...` with no BOS token.

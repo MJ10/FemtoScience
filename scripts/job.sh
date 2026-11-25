@@ -8,7 +8,7 @@ set -euo pipefail
 ulimit -n 65536 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null || true
 export PYTHONUNBUFFERED=1
 
-VENV_TAR="${SCIGAL_VENV_TAR:-}"  # optional tarred venv, unpacked into $SLURM_TMPDIR
+VENV_TAR="${FEMTOSCIENCE_VENV_TAR:-}"  # optional tarred venv, unpacked into $SLURM_TMPDIR
 LOCAL_VENV=""
 cleanup_venv() {
     if [ -n "$LOCAL_VENV" ] && [ -d "$LOCAL_VENV" ]; then

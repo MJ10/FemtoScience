@@ -1,13 +1,13 @@
-# SciGal Nov-2026 Multi-Modal & Agentic Data Curriculum
+# FemtoScience Nov-2026 Multi-Modal & Agentic Data Curriculum
 # Stage weights used for the 250B-token pretraining run. Domain sources are documented below;
 # the exact token caps per source used to build the corpus live in corpus_v1_recipe.toml.
 
 [local_reuse]
-scratch_dir = "$SCIGAL_RAW_DIR"
+scratch_dir = "$FEMTOSCIENCE_RAW_DIR"
 max_unapproved_download_gb = 50.0
 
 [local_reuse.raw]
-# Pre-downloaded local Parquet mirrors (subdirectories of $SCIGAL_RAW_DIR, ~109 GB total)
+# Pre-downloaded local Parquet mirrors (subdirectories of $FEMTOSCIENCE_RAW_DIR, ~109 GB total)
 stem_edu = ["fineweb_edu", "fineweb_edu_hq", "finepdfs_edu", "wikipedia", "climbmix"]
 math = ["finemath", "tinygsm"]
 code = ["python", "python_ctx", "shell"]

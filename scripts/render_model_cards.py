@@ -1,8 +1,8 @@
 """Write a README.md model card into each converted stage directory.
 
-    python scripts/render_model_cards.py --release-root out/ [--repo ORG/SciGal-1B-MoE] [--code-url URL]
+    python scripts/render_model_cards.py --release-root out/ [--repo ORG/FemtoScience] [--code-url URL]
 
-Expects sub-directories stage1/ stage2a/ stage2b/ stage3/ produced by scigal.convert; refreshes
+Expects sub-directories stage1/ stage2a/ stage2b/ stage3/ produced by femtoscience.convert; refreshes
 checksums.sha256 afterwards so it covers README.md too.
 """
 
@@ -46,8 +46,8 @@ def _sha256(p: Path) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--release-root", type=Path, required=True)
-    ap.add_argument("--repo", default=None, help="replaces TODO_ORG/SciGal-1B-MoE")
-    ap.add_argument("--code-url", default=None, help="replaces TODO_GITHUB_URL")
+    ap.add_argument("--repo", default=None, help="replaces mokshjain/FemtoScience")
+    ap.add_argument("--code-url", default=None, help="replaces https://github.com/MJ10/FemtoScience")
     args = ap.parse_args()
     template = TEMPLATE.read_text()
     for stage, (revision, note) in STAGES.items():
@@ -57,9 +57,9 @@ def main() -> None:
             continue
         card = template.replace("{{REVISION_NOTE}}", note)
         if args.repo:
-            card = card.replace("TODO_ORG/SciGal-1B-MoE", args.repo)
+            card = card.replace("mokshjain/FemtoScience", args.repo)
         if args.code_url:
-            card = card.replace("TODO_GITHUB_URL", args.code_url)
+            card = card.replace("https://github.com/MJ10/FemtoScience", args.code_url)
         (d / "README.md").write_text(card)
         files = sorted(p for p in d.iterdir() if p.is_file() and p.name != "checksums.sha256")
         (d / "checksums.sha256").write_text("".join(f"{_sha256(p)}  {p.name}\n" for p in files))

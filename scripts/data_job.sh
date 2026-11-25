@@ -9,7 +9,7 @@ export HF_HOME="${HF_HOME:-$HOME/.cache/huggingface}"
 export HF_DATASETS_CACHE="${HF_DATASETS_CACHE:-$HF_HOME/datasets}"
 export PYTHONUNBUFFERED=1
 
-VENV_TAR="${SCIGAL_VENV_TAR:-}"  # optional tarred venv, unpacked into $SLURM_TMPDIR
+VENV_TAR="${FEMTOSCIENCE_VENV_TAR:-}"  # optional tarred venv, unpacked into $SLURM_TMPDIR
 LOCAL_VENV=""
 cleanup_venv() {
     if [ -n "$LOCAL_VENV" ] && [ -d "$LOCAL_VENV" ]; then
