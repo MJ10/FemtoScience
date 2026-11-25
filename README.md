@@ -69,8 +69,11 @@ with fixed weights (`configs/data_mix.toml`); sources and per-source token caps 
 | agentic (OpenThoughts3, MegaScience, Toucan, SWE-smith, terminal / function-calling traces) | 8.11 | 2% | 16% | 25% | 15.9 | 1.96 |
 | **Total** | **116.38** | 185B | 45B | 20B | **250.0** | ~2.15 |
 
-Some sources were read from pre-downloaded local Parquet mirrors (`kind = "local"` entries, rooted at
-`$FEMTOSCIENCE_RAW_DIR`). **TODO:** document the upstream Hub repository for each local mirror.
+21 sources were read from pre-downloaded local Parquet mirrors (`kind = "local"` entries, rooted at
+`$FEMTOSCIENCE_RAW_DIR`): FineWeb-Edu, FinePDFs-Edu, Wikipedia, ClimbMix, FineMath, TinyGSM, Stack-v2-edu
+Python/shell, terminal and function-calling traces, smol-smoltalk and synthetic search/execution traces.
+[`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md) lists the upstream repository, files, filters and license of
+each one. Licenses differ per source; check the upstream cards before redistributing a rebuilt corpus.
 
 ## Training recipe
 
@@ -255,6 +258,8 @@ src/femtoscience/
   bench.py        throughput and kernel-parity micro-benchmarks
 scripts/   Slurm wrappers, stage launcher, conversion job, long-context eval
 examples/  native and transformers generation
+docs/      DATA_SOURCES.md (upstream of the local Parquet mirrors)
+hf/        model card template and upload commands
 tests/     CPU unit tests + an end-to-end smoke test (tokenizer → shards → 2-stage train → convert → reload)
 ```
 

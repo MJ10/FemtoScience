@@ -34,6 +34,17 @@ datasets:
 - Agent-Ark/Toucan-1.5M
 - open-thoughts/OpenThoughts3-1.2M
 - nvidia/OpenCodeReasoning
+- HuggingFaceFW/fineweb-edu
+- HuggingFaceFW/finepdfs-edu
+- wikimedia/wikipedia
+- karpathy/climbmix-400b-shuffle
+- TinyGSM/TinyGSM
+- open-thoughts/OpenThoughts-Agent-SFT-100K
+- nvidia/Nemotron-Terminal-Corpus
+- open-thoughts/AgentTrove
+- HuggingFaceTB/smoltalk
+- HuggingFaceTB/smol-smoltalk
+- glaiveai/glaive-function-calling-v2
 ---
 
 # FemtoScience (base)
@@ -114,8 +125,11 @@ were seen only inside agentic pretraining traces. Most chemistry in the corpus i
 | DNA (OpenGenome2 slice) | 5.00 | 2% | 2% | 1% | 4.8 |
 | agentic / reasoning traces | 8.11 | 2% | 16% | 25% | 15.9 |
 
-Some web-text, code and agent-trace sources came from pre-downloaded Parquet mirrors.
-TODO: list their upstream repositories.
+Some web-text, math, code and agent-trace sources were read from pre-downloaded Parquet mirrors of
+FineWeb-Edu, FinePDFs-Edu, Wikipedia, ClimbMix, FineMath, TinyGSM, Stack-v2-edu, terminal-agent corpora
+(OpenThoughts-Agent, Nemotron-Terminal, AgentTrove), function-calling sets (smoltalk APIGen, Glaive) and
+smol-smoltalk; `docs/DATA_SOURCES.md` in the code repository lists the exact files, filters and licenses.
+Licenses of the training sources differ; see their dataset cards.
 
 ## Training procedure
 
