@@ -156,14 +156,14 @@ code 0.6431 → 0.4640, STEM edu 0.8251 → 0.7411. With document masking, DNA 1
 
 **Scientific probes** (vs Galactica):
 
-| Model | Active | Protein bits ↑ | ProteinGym DMS ρ ↑ | DNA MCC ↑ | SMILES balanced ↑ | ChemBench ↑ | LAB-Bench ↑ | PubMedQA ↑ | SciQ ↑ |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Galactica-125M | 125M | 0.0597 | -0.0029 | 0.4395 | 0.7875 | 0.2643 | 0.1850 | 0.5350 | 0.5900 |
-| Galactica-1.3B | 1,315M | 0.0762 | 0.0202 | 0.4621 | 0.8375 | 0.3240 | 0.2479 | 0.5550 | 0.7450 |
-| FemtoScience Stage 1 | 229M | 0.2015 | 0.0814 | 0.4543 | 0.2000 | 0.2812 | 0.2258 | 0.5600 | 0.7000 |
-| FemtoScience Stage 3 | 229M | 0.2260 | 0.1031 | 0.4751 | 0.2250 | 0.3094 | 0.2334 | 0.4050 | 0.7000 |
+| Model | Active | Protein bits ↑ | ProteinGym DMS ρ ↑ | DNA MCC ↑ | SMILES valid, tagged ↑ | SMILES valid, plain ↑ | ChemBench ↑ | LAB-Bench ↑ | PubMedQA ↑ | SciQ ↑ |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Galactica-125M | 125M | 0.0597 | -0.0029 | 0.4395 | 41.25% | 8.75% | 0.2643 | 0.1850 | 0.5350 | 0.5900 |
+| Galactica-1.3B | 1,315M | 0.0762 | 0.0202 | 0.4621 | 35.0% | 7.5% | 0.3240 | 0.2479 | 0.5550 | 0.7450 |
+| FemtoScience Stage 1 | 229M | 0.2015 | 0.0814 | 0.4543 | 6.25% | 33.75% | 0.2812 | 0.2258 | 0.5600 | 0.7000 |
+| FemtoScience Stage 3 | 229M | 0.2260 | 0.1031 | 0.4751 | 1.25% | 22.5% | 0.3094 | 0.2334 | 0.4050 | 0.7000 |
 
-"SMILES balanced" is the share of greedy `[START_SMILES]` completions with balanced brackets and rings, not RDKit validity. RDKit validity of the same completions is much lower: 1.25% for Stage 3 and 6.25% for Stage 1 (22.5% and 33.75% for plain-text SMILES prompts); Galactica's RDKit numbers are not yet measured.
+SMILES columns are RDKit validity of greedy completions of half-molecules from ChEBI-20, either inside `[START_SMILES]` tags or as plain text after "SMILES:". Galactica was trained with tagged SMILES and wins there; FemtoScience saw almost all of its chemistry as plain-text SMILES in prose and wins on plain prompts. An earlier version of this table reported bracket/ring balance instead (Galactica 0.79/0.84, FemtoScience 0.20/0.23).
 
 ## Intended use
 
