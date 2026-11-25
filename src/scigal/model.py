@@ -409,6 +409,16 @@ class MoELayer(nn.Module):
         self._record_routing: bool = False
         self._last_topk_idx: torch.Tensor | None = None
 
+    def _apply(self, fn, recurse=True):  # type: ignore[override]
+        # Keep the MoE routing bias in fp32 under model.to(bf16)/half(): it ranks near-tied
+        # expert scores, and rounding it to bf16 flips routing decisions.
+        bias = self._buffers.get("e_bias")
+        out = super()._apply(fn, recurse)
+        new = self._buffers.get("e_bias")
+        if bias is not None and new is not None and new.dtype != torch.float32:
+            self._buffers["e_bias"] = bias.to(device=new.device, dtype=torch.float32)
+        return out
+
     @torch.no_grad()
     def prepare_rollout_cache(self, dtype: torch.dtype = torch.bfloat16) -> None:
         self._rollout_w1 = self.w1.detach().to(dtype).contiguous()

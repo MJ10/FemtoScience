@@ -66,6 +66,15 @@ class SciGalConfig(_BaseConfig):
         pad_token_id: int = 2,
         **kwargs,
     ) -> None:
+        super().__init__(
+            bos_token_id=bos_token_id,
+            eos_token_id=eos_token_id,
+            pad_token_id=pad_token_id,
+            tie_word_embeddings=tie_word_embeddings,
+            **kwargs,
+        )
+        # Set architecture fields *after* the base init: transformers 4.x PretrainedConfig treats
+        # `top_k` as a generation default and would reset it to 50 (i.e. route to 50 experts).
         self.vocab_size = int(vocab_size)
         self.d_model = int(d_model)
         self.n_layers = int(n_layers)
@@ -82,13 +91,6 @@ class SciGalConfig(_BaseConfig):
         self.qk_norm = bool(qk_norm)
         self.tie_word_embeddings = bool(tie_word_embeddings)
         self.norm_eps = float(norm_eps)
-        super().__init__(
-            bos_token_id=bos_token_id,
-            eos_token_id=eos_token_id,
-            pad_token_id=pad_token_id,
-            tie_word_embeddings=tie_word_embeddings,
-            **kwargs,
-        )
 
     @property
     def head_dim(self) -> int:
@@ -368,6 +370,13 @@ from torch import nn
 from .configuration_scigal import SciGalConfig
 
 try:
+    import transformers as _transformers
+
+    _TRANSFORMERS_MAJOR = int(_transformers.__version__.split(".")[0])
+except Exception:  # pragma: no cover
+    _TRANSFORMERS_MAJOR = 0
+
+try:
     from transformers import PreTrainedModel as _BasePreTrainedModel
     from transformers.modeling_outputs import CausalLMOutputWithPast as _HFOutput
 except ImportError:  # pragma: no cover
@@ -534,6 +543,16 @@ class MoELayer(nn.Module):
         self.w2 = nn.Parameter(torch.empty(cfg.n_experts, cfg.d_model, cfg.d_ff_expert))
         self.register_buffer("e_bias", torch.zeros(cfg.n_experts, dtype=torch.float32))
 
+    def _apply(self, fn, recurse=True):  # type: ignore[override]
+        # Keep the MoE routing bias in fp32 under model.to(bf16)/half(): it ranks near-tied
+        # expert scores, and rounding it to bf16 flips routing decisions.
+        bias = self._buffers.get("e_bias")
+        out = super()._apply(fn, recurse)
+        new = self._buffers.get("e_bias")
+        if bias is not None and new is not None and new.dtype != torch.float32:
+            self._buffers["e_bias"] = bias.to(device=new.device, dtype=torch.float32)
+        return out
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         bsz, seqlen, d = x.shape
         n_tok = bsz * seqlen
@@ -607,6 +626,10 @@ class TransformerBlock(nn.Module):
 class SciGalMoEForCausalLM(_BasePreTrainedModel):
     config_class = SciGalConfig
     _no_split_modules = ["TransformerBlock"]
+    # MoE routing biases select experts by ranking near-tied scores; keep them fp32 under bf16.
+    # transformers >= 5 needs this hint for from_pretrained(dtype=bf16); 4.x only accepts module
+    # names here, and MoELayer._apply keeps the buffer fp32 there.
+    _keep_in_fp32_modules = ["e_bias"] if _TRANSFORMERS_MAJOR >= 5 else None
 
     def __init__(self, config: SciGalConfig) -> None:
         super().__init__(config)
@@ -620,16 +643,24 @@ class SciGalMoEForCausalLM(_BasePreTrainedModel):
         if config.tie_word_embeddings:
             self.lm_head.weight = self.tok_emb.weight
 
-        cos, sin = _precompute_rope(config.head_dim, config.seq_len, config.rope_theta)
-        self.register_buffer("rope_cos", cos, persistent=False)
-        self.register_buffer("rope_sin", sin, persistent=False)
+        # RoPE tables are computed lazily on the input's device (not registered buffers): with
+        # transformers >= 5, from_pretrained builds the module on the meta device and never
+        # materialises non-persistent buffers created in __init__.
+        self._rope_cache: tuple[torch.Tensor, torch.Tensor] | None = None
+        if hasattr(self, "post_init"):  # transformers >= 5 requires post_init() bookkeeping
+            self.post_init()
+
+    def _init_weights(self, module: nn.Module) -> None:
+        # Weights always come from the checkpoint; keep HF's init hook a no-op so that
+        # from_pretrained never re-initialises routing biases or norms.
+        return
 
     def _ensure_rope(self, seq_len: int, device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
-        if seq_len > self.rope_cos.shape[0]:
+        cache = self._rope_cache
+        if cache is None or cache[0].shape[0] < seq_len or cache[0].device != device:
             cos, sin = _precompute_rope(self.config.head_dim, seq_len, self.config.rope_theta)
-            self.rope_cos = cos.to(device)
-            self.rope_sin = sin.to(device)
-        return self.rope_cos, self.rope_sin
+            self._rope_cache = (cos.to(device), sin.to(device))
+        return self._rope_cache
 
     def forward(
         self,
@@ -698,12 +729,26 @@ def export_hf_model(
     verify: bool = True,
 ) -> dict[str, Any]:
     """Export native SciGal checkpoint + tokenizer into standalone HF auto_map bundle."""
+    native_model, _ = load_model_from_checkpoint(ckpt_path, "cpu")
+    tok = SciGalTokenizer.load(tokenizer_path)
+    return export_hf_from_model(
+        native_model, tok, out_dir, dtype=dtype, keep_mtp=keep_mtp, verify=verify
+    )
+
+
+def export_hf_from_model(
+    native_model: Any,
+    tok: SciGalTokenizer,
+    out_dir: Path,
+    *,
+    dtype: str = "bf16",
+    keep_mtp: bool = False,
+    verify: bool = True,
+) -> dict[str, Any]:
+    """Write an HF auto_map bundle (weights, config, remote code, tokenizer) from a loaded model."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-
-    native_model, _ = load_model_from_checkpoint(ckpt_path, "cpu")
     native_model.eval()
-    tok = SciGalTokenizer.load(tokenizer_path)
 
     target_dtype = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32}[dtype]
     raw_sd = native_model.state_dict()
@@ -804,17 +849,31 @@ def export_hf_model(
             loaded = torch.load(out_dir / "pytorch_model.bin", map_location="cpu", weights_only=True)
         hf_model.load_state_dict(loaded, strict=True)
         hf_model.float().eval()
-        native_cmp = native_model.to(target_dtype).float().eval()
+        # Reference: the native architecture loaded with exactly the exported tensors (bf16 weights,
+        # fp32 MoE routing biases), both run in fp32. Casting the original model with
+        # `.to(bf16)` would also round e_bias, which flips near-tied top-k routing decisions in a
+        # trained model and makes the comparison meaningless.
+        from scigal.model import SciGalMoE
+
+        ref_cfg = dataclasses.replace(native_model.cfg, use_mtp=False, use_grouped_mm=False)
+        native_cmp = SciGalMoE(ref_cfg)
+        native_cmp.load_state_dict(loaded, strict=True)
+        native_cmp.float().eval()
 
         torch.manual_seed(0)
-        x = torch.randint(0, tok.vocab_size, (2, 16))
+        real = [tok.encode(s, add_bos=False) for s in samples]
+        width = max(len(r) for r in real)
+        x_real = torch.tensor([r + [tok.eos_id] * (width - len(r)) for r in real])
+        x_rand = torch.randint(0, tok.vocab_size, (2, 16))
+        max_diff = 0.0
         with torch.no_grad():
-            ref_logits = native_cmp(x)["logits"].float()
-            hf_logits = hf_model(x).logits.float()
-        max_diff = float((ref_logits - hf_logits).abs().max().item())
+            for x in (x_real, x_rand):
+                ref_logits = native_cmp(x)["logits"].float()
+                hf_logits = hf_model(x).logits.float()
+                max_diff = max(max_diff, float((ref_logits - hf_logits).abs().max().item()))
         report["verified"] = True
         report["max_logit_diff"] = max_diff
-        tol = 1e-4 if dtype == "fp32" else 5e-2
+        tol = 1e-3
         assert max_diff < tol, f"HF exported logit mismatch {max_diff} >= {tol}"
 
     return report
