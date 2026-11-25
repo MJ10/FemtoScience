@@ -107,3 +107,30 @@ def test_export_hf_standalone_parity(tmp_path: Path) -> None:
     assert torch.allclose(full_logits[:, -1:, :], out_step.logits, atol=1e-5)
 
 
+
+
+def test_hf_tokenizer_from_hub_repo_id(tmp_path: Path, monkeypatch) -> None:
+    """A Hub repo id (not a local folder) must be resolved through huggingface_hub, with revision passed on."""
+    import huggingface_hub
+
+    from femtoscience.export_hf import _render_tokenization_py
+
+    tok = _make_tok()
+    snap = tmp_path / "snapshot"
+    tok.save(snap)
+    mod_path = tmp_path / "tokenization_femtoscience.py"
+    mod_path.write_text(_render_tokenization_py())
+    tok_mod = _import_local_module("_femtoscience_hub_tok_test", mod_path)
+
+    calls = []
+
+    def fake_snapshot_download(repo_id, **kw):
+        calls.append((repo_id, kw))
+        return str(snap)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
+    monkeypatch.chdir(tmp_path)
+    hf_tok = tok_mod.FemtoScienceHFTokenizer.from_pretrained("someone/SomeRepo", revision="stage1-185B")
+    assert calls and calls[0][0] == "someone/SomeRepo" and calls[0][1]["revision"] == "stage1-185B"
+    text = "Protein [START_AMINO]MKTV[END_AMINO]"
+    assert hf_tok.encode(text) == tok.encode(text, add_bos=False)

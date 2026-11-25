@@ -185,6 +185,17 @@ class FemtoScienceHFTokenizer(_BaseHFTokenizer):
     @classmethod
     def from_pretrained(cls, pretrained_model_name_or_path: str | Path, **kwargs: Any) -> "FemtoScienceHFTokenizer":
         p = Path(pretrained_model_name_or_path)
+        if not (p / "tokenizer.json").is_file():  # a Hub repo id, not a local export: fetch the tokenizer files
+            from huggingface_hub import snapshot_download
+
+            p = Path(snapshot_download(
+                str(pretrained_model_name_or_path),
+                revision=kwargs.get("revision"),
+                cache_dir=kwargs.get("cache_dir"),
+                token=kwargs.get("token"),
+                local_files_only=kwargs.get("local_files_only", False),
+                allow_patterns=["tokenizer.json", "tokenizer_config.json"],
+            ))
         tok = Tokenizer.from_file(str(p / "tokenizer.json"))
         cfg_file = p / "tokenizer_config.json"
         mode = "modality_aware"
