@@ -1,0 +1,121 @@
+# SciGal Nov-2026 Multi-Modal & Agentic Data Curriculum
+# Stage weights used for the 250B-token pretraining run. Domain sources are documented below;
+# the exact token caps per source used to build the corpus live in corpus_v1_recipe.toml.
+
+[local_reuse]
+scratch_dir = "$SCIGAL_RAW_DIR"
+max_unapproved_download_gb = 50.0
+
+[local_reuse.raw]
+# Pre-downloaded local Parquet mirrors (subdirectories of $SCIGAL_RAW_DIR, ~109 GB total)
+stem_edu = ["fineweb_edu", "fineweb_edu_hq", "finepdfs_edu", "wikipedia", "climbmix"]
+math = ["finemath", "tinygsm"]
+code = ["python", "python_ctx", "shell"]
+agentic = [
+    "terminal_openthoughts",
+    "terminal_nemotron",
+    "terminal_nemotron_medium",
+    "terminal_agenttrove",
+    "fc_apigen",
+    "fc_glaive",
+    "fc_toolace",
+    "exec_traces",
+    "search_traces",
+    "smoltalk",
+]
+
+[stages.ablation_2b]
+description = "2B-token fast ablation mix across all 8 modalities"
+target_tokens = 2_000_000_000
+weights = { papers = 0.30, stem_edu = 0.22, math = 0.14, code = 0.12, chemistry = 0.08, proteins = 0.05, dna = 0.03, agentic = 0.06 }
+
+[stages.galactica22_ablation]
+description = "Galactica-2022 style data mix baseline (~83% papers, 8.5% edu, 6.5% code, 2% chem/bio)"
+target_tokens = 262_144_000
+weights = { papers = 0.83, stem_edu = 0.085, math = 0.0, code = 0.065, chemistry = 0.01, proteins = 0.005, dna = 0.005, agentic = 0.0 }
+
+[stages.stage1_pretrain]
+description = "Broad Scientific & STEM Pretraining (75% of 250B = 185B tokens)"
+target_tokens = 185_000_000_000
+weights = { papers = 0.34, stem_edu = 0.25, math = 0.14, code = 0.12, chemistry = 0.07, proteins = 0.04, dna = 0.02, agentic = 0.02 }
+
+[stages.stage2_midtrain]
+description = "Reasoning, Long-Context, Cross-Modal & Agentic Mid-Training (18% of 250B = 45B tokens)"
+target_tokens = 45_000_000_000
+weights = { papers = 0.24, stem_edu = 0.12, math = 0.18, code = 0.16, chemistry = 0.08, proteins = 0.04, dna = 0.02, agentic = 0.16 }
+
+[stages.stage3_anneal]
+description = "High-Purity Annealing & Agentic Science Cooling (7% of 250B = 20B tokens)"
+target_tokens = 20_000_000_000
+weights = { papers = 0.15, stem_edu = 0.08, math = 0.20, code = 0.15, chemistry = 0.12, proteins = 0.04, dna = 0.01, agentic = 0.25 }
+
+### -------------- Domain Sources (verified PUBLIC HF repos + local reuse) -------------- ###
+
+[domains.papers]
+description = "Open-access scientific papers, arXiv LaTeX, PubMed, science PDFs with [START_REF]...[END_REF] citations"
+sources = [
+    { repo = "common-pile/arxiv_papers", subset = "default", split = "train", note = "5.8 GB PUBLIC open-license arXiv" },
+    { repo = "jablonkagroup/chempile-paper", subset = "arxiv-cond-mat.mtrl-sci_processed-default", split = "train", note = "PUBLIC materials science papers" },
+    { repo = "jablonkagroup/chempile-paper", subset = "biorxiv_processed-default", split = "train", note = "PUBLIC bioRxiv biology papers" },
+    { repo = "jablonkagroup/chempile-paper", subset = "medrxiv_processed-default", split = "train", note = "PUBLIC medRxiv biomedical papers" },
+    { repo = "jablonkagroup/chempile-paper", subset = "euro_pmc_chemistry_papers-default", split = "train", note = "PUBLIC EuroPMC full-text papers" },
+    # Large >50GB optional source (requires zstandard + user approval): allenai/dolma3_pool
+]
+
+[domains.stem_edu]
+description = "High-educational-score STEM web text and reference encyclopedias"
+sources = [
+    { repo = "HuggingFaceFW/fineweb-edu", subset = "sample-350BT", split = "train", note = "PUBLIC (prefer local raw fineweb_edu/fineweb_edu_hq/wikipedia first; approve >50GB for full)" },
+]
+
+[domains.math]
+description = "Mathematical reasoning, proofs, and problem-solving corpora"
+sources = [
+    { repo = "HuggingFaceTB/finemath", subset = "finemath-4plus", split = "train", note = "17.1 GB PUBLIC (plus local raw finemath/tinygsm)" },
+    { repo = "HuggingFaceTB/finemath", subset = "infiwebmath-4plus", split = "train", note = "17.9 GB PUBLIC math reasoning" },
+]
+
+[domains.code]
+description = "Scientific Python, Jupyter notebooks, shell, and chemistry code (Parquet text-included)"
+sources = [
+    { repo = "codeparrot/github-jupyter-parsed", subset = "default", split = "train", note = "0.3 GB PUBLIC parsed Jupyter notebooks (plus local raw python/shell)" },
+    { repo = "jablonkagroup/chempile-code", subset = "starcoder-chemistry-default", split = "train", note = "PUBLIC computational chemistry code" },
+    { repo = "jablonkagroup/chempile-code", subset = "codeparrot_github-code-chemistry-python-default", split = "train", note = "PUBLIC chemistry Python" },
+]
+
+[domains.chemistry]
+description = "SMILES, SELFIES, IUPAC, chemical textbooks, property LIFT, chemical reasoning"
+sources = [
+    { repo = "jablonkagroup/chempile-education", subset = "LibreText_Chemistry-default", split = "train", note = "PUBLIC chemistry textbooks" },
+    { repo = "jablonkagroup/chempile-education", subset = "openstax-default", split = "train", note = "PUBLIC OpenStax textbooks" },
+    { repo = "jablonkagroup/chempile-reasoning", subset = "chemistry_stackexchange-instruction_0", split = "train", note = "PUBLIC chemical Q&A reasoning" },
+    { repo = "jablonkagroup/chempile-reasoning", subset = "claude-3.5-distilled-spectral-reasoning-default", split = "train", note = "PUBLIC spectral reasoning" },
+    { repo = "jablonkagroup/chempile-reasoning", subset = "physics_stackexchange-instruction_0", split = "train", note = "PUBLIC physics/chem Q&A" },
+    { repo = "jablonkagroup/chempile-instruction", subset = "chempile-education", split = "train", note = "PUBLIC chemical instructions" },
+    { repo = "jablonkagroup/chempile-lift", subset = "BACE", split = "train", note = "PUBLIC molecular properties (SMILES/SELFIES)" },
+    { repo = "jablonkagroup/chempile-paper", subset = "chemrxiv_processed-default", split = "train", note = "PUBLIC ChemRxiv literature" },
+    { repo = "jablonkagroup/chempile-paper", subset = "arxiv-physics.chem-ph_processed-default", split = "train", note = "PUBLIC chemical physics arXiv" },
+]
+
+[domains.proteins]
+description = "UniRef50 & SwissProt protein sequences paired with functional/domain annotations"
+sources = [
+    { repo = "tumorailab/protein2text-swissprot-split", subset = "swissprot", split = "full", note = "0.3 GB PUBLIC SwissProt protein<->function pairs" },
+    { repo = "DanielHesslow/SwissProt-Pfam", subset = "default", split = "train", note = "0.2 GB PUBLIC SwissProt + Pfam domains" },
+    { repo = "ConvergeBio/uniref50", subset = "default", split = "train", note = "16.9 GB PUBLIC clustered UniRef50 protein sequences" },
+]
+
+[domains.dna]
+description = "Curated multi-species genomic sequences (capped streaming slice)"
+sources = [
+    { repo = "arcinstitute/opengenome2", subset = "default", split = "train", note = "PUBLIC genomic atlas (capped streaming slice; approve >50GB for large slices)" },
+]
+
+[domains.agentic]
+description = "Multi-turn reasoning traces, scientific tool use, terminal/code execution loops"
+sources = [
+    { repo = "MegaScience/MegaScience", subset = "default", split = "train", note = "1.7 GB PUBLIC step-by-step science reasoning" },
+    { repo = "SWE-bench/SWE-smith-trajectories", subset = "default", split = "tool", note = "3.9 GB PUBLIC bash/code trajectories" },
+    { repo = "Agent-Ark/Toucan-1.5M", subset = "SFT", split = "train", note = "PUBLIC MCP tool trajectories" },
+    { repo = "open-thoughts/OpenThoughts3-1.2M", subset = "default", split = "train", note = "26.3 GB PUBLIC math/science/code thinking traces (plus local raw terminal/fc/exec traces)" },
+]

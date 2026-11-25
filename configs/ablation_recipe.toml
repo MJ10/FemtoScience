@@ -1,0 +1,81 @@
+# Multi-source ~1.22B-token ablation corpus recipe (reuses local Parquet mirrors under $SCIGAL_RAW_DIR + ~6 GB PUBLIC HF).
+
+[paths]
+work_dir = "$SCIGAL_DATA_DIR"
+raw_dir = "$SCIGAL_RAW_DIR"
+
+[tokenizer]
+vocab_size = 65536
+docs_per_domain = 15000
+
+[domains.papers]
+val_tokens = 2_000_000
+sources = [
+    { kind = "hf", repo = "common-pile/arxiv_papers", subset = "default", split = "train", max_tokens = 240_000_000 },
+    { kind = "hf", repo = "jablonkagroup/chempile-paper", subset = "biorxiv_processed-default", split = "train", max_tokens = 40_000_000 },
+    { kind = "hf", repo = "jablonkagroup/chempile-paper", subset = "medrxiv_processed-default", split = "train", max_tokens = 40_000_000 },
+    { kind = "hf", repo = "jablonkagroup/chempile-paper", subset = "arxiv-cond-mat.mtrl-sci_processed-default", split = "train", max_tokens = 40_000_000 },
+]
+
+[domains.stem_edu]
+val_tokens = 2_000_000
+sources = [
+    { kind = "local", path = "$SCIGAL_RAW_DIR/fineweb_edu_hq/train", max_tokens = 90_000_000 },
+    { kind = "local", path = "$SCIGAL_RAW_DIR/finepdfs_edu/train", max_tokens = 70_000_000 },
+    { kind = "local", path = "$SCIGAL_RAW_DIR/wikipedia/train", max_tokens = 50_000_000 },
+    { kind = "local", path = "$SCIGAL_RAW_DIR/fineweb_edu/train", max_tokens = 50_000_000 },
+]
+
+[domains.math]
+val_tokens = 2_000_000
+sources = [
+    { kind = "local", path = "$SCIGAL_RAW_DIR/finemath/train", max_tokens = 70_000_000 },
+    { kind = "local", path = "$SCIGAL_RAW_DIR/tinygsm/train", max_tokens = 20_000_000 },
+    { kind = "hf", repo = "HuggingFaceTB/finemath", subset = "finemath-4plus", split = "train", max_tokens = 80_000_000 },
+]
+
+[domains.code]
+val_tokens = 2_000_000
+sources = [
+    { kind = "local", path = "$SCIGAL_RAW_DIR/python/train", max_tokens = 60_000_000 },
+    { kind = "local", path = "$SCIGAL_RAW_DIR/shell/train", max_tokens = 30_000_000 },
+    { kind = "hf", repo = "codeparrot/github-jupyter-parsed", subset = "default", split = "train", max_tokens = 30_000_000 },
+    { kind = "hf", repo = "jablonkagroup/chempile-code", subset = "starcoder-chemistry-default", split = "train", max_tokens = 30_000_000 },
+]
+
+[domains.chemistry]
+val_tokens = 2_000_000
+sources = [
+    { kind = "hf", repo = "jablonkagroup/chempile-education", subset = "LibreText_Chemistry-default", split = "train", max_tokens = 20_000_000 },
+    { kind = "hf", repo = "jablonkagroup/chempile-reasoning", subset = "chemistry_stackexchange-instruction_0", split = "train", max_tokens = 15_000_000 },
+    { kind = "hf", repo = "jablonkagroup/chempile-reasoning", subset = "claude-3.5-distilled-spectral-reasoning-default", split = "train", max_tokens = 5_000_000 },
+    { kind = "hf", repo = "jablonkagroup/chempile-instruction", subset = "chempile-education", split = "train", max_tokens = 15_000_000 },
+    { kind = "hf", repo = "jablonkagroup/chempile-lift", subset = "BACE", split = "train", max_tokens = 5_000_000 },
+    { kind = "hf", repo = "jablonkagroup/chempile-paper", subset = "chemrxiv_processed-default", split = "train", max_tokens = 20_000_000 },
+    { kind = "hf", repo = "jablonkagroup/chempile-paper", subset = "arxiv-physics.chem-ph_processed-default", split = "train", max_tokens = 20_000_000 },
+]
+
+[domains.proteins]
+val_tokens = 2_000_000
+sources = [
+    { kind = "hf", repo = "tumorailab/protein2text-swissprot-split", subset = "swissprot", split = "full", max_tokens = 25_000_000 },
+    { kind = "hf", repo = "DanielHesslow/SwissProt-Pfam", subset = "default", split = "train", max_tokens = 15_000_000 },
+    { kind = "hf", repo = "ConvergeBio/uniref50", subset = "default", split = "train", max_tokens = 20_000_000 },
+]
+
+[domains.dna]
+val_tokens = 2_000_000
+sources = [
+    { kind = "hf", repo = "arcinstitute/opengenome2", subset = "default", split = "train", max_tokens = 40_000_000 },
+]
+
+[domains.agentic]
+val_tokens = 2_000_000
+sources = [
+    { kind = "local", path = "$SCIGAL_RAW_DIR/terminal_openthoughts/train", max_tokens = 15_000_000 },
+    { kind = "local", path = "$SCIGAL_RAW_DIR/terminal_nemotron/train", max_tokens = 10_000_000 },
+    { kind = "local", path = "$SCIGAL_RAW_DIR/fc_apigen/train", max_tokens = 5_000_000 },
+    { kind = "hf", repo = "MegaScience/MegaScience", subset = "default", split = "train", max_tokens = 20_000_000 },
+    { kind = "hf", repo = "Agent-Ark/Toucan-1.5M", subset = "SFT", split = "train", max_tokens = 15_000_000 },
+    { kind = "hf", repo = "SWE-bench/SWE-smith-trajectories", subset = "default", split = "tool", max_tokens = 15_000_000 },
+]

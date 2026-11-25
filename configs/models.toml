@@ -1,0 +1,111 @@
+# Model architecture presets for SciGal MoE.
+# Total & active parameter counts are verified dynamically by `ModelConfig.param_counts()`.
+
+[smoke]
+vocab_size = 2048
+d_model = 128
+n_layers = 3
+n_heads = 4
+n_kv_heads = 2
+n_experts = 8
+top_k = 2
+d_ff_dense = 256
+d_ff_shared = 128
+d_ff_expert = 64
+seq_len = 128
+rope_theta = 1000000.0
+use_mtp = true
+mtp_loss_weight = 0.3
+attn_gate = "elementwise"
+qk_norm = true
+seq_aux_alpha = 1e-4
+moe_bias_lr = 1e-3
+tie_word_embeddings = false
+
+[ablation_moe]
+# ~149M total / ~54M compute-active (~20.4M non-embedding active)
+vocab_size = 65536
+d_model = 512
+n_layers = 8
+n_heads = 8
+n_kv_heads = 2
+n_experts = 32
+top_k = 4
+d_ff_dense = 1280
+d_ff_shared = 256
+d_ff_expert = 192
+seq_len = 2048
+rope_theta = 1000000.0
+use_mtp = true
+mtp_loss_weight = 0.3
+attn_gate = "elementwise"
+qk_norm = true
+seq_aux_alpha = 1e-4
+moe_bias_lr = 1e-3
+tie_word_embeddings = false
+
+[ablation_moe_64e]
+# ISO-total & ISO-active finer-grained routing ablation: 64E top-8 d_ff_expert=96
+vocab_size = 65536
+d_model = 512
+n_layers = 8
+n_heads = 8
+n_kv_heads = 2
+n_experts = 64
+top_k = 8
+d_ff_dense = 1280
+d_ff_shared = 256
+d_ff_expert = 96
+seq_len = 2048
+rope_theta = 1000000.0
+use_mtp = true
+mtp_loss_weight = 0.3
+attn_gate = "elementwise"
+qk_norm = true
+seq_aux_alpha = 1e-4
+moe_bias_lr = 1e-3
+tie_word_embeddings = false
+
+[scigal_1b_moe]
+# ~0.99B total (~0.98B excluding MTP) / ~229M compute-active (~162M non-embedding active)
+vocab_size = 65536
+d_model = 1024
+n_layers = 16
+n_heads = 16
+n_kv_heads = 4
+n_experts = 64
+top_k = 6
+d_ff_dense = 2560
+d_ff_shared = 512
+d_ff_expert = 256
+seq_len = 4096
+rope_theta = 1000000.0
+use_mtp = true
+mtp_loss_weight = 0.3
+attn_gate = "elementwise"
+qk_norm = true
+seq_aux_alpha = 1e-4
+moe_bias_lr = 1e-3
+tie_word_embeddings = false
+
+[scigal_1b_moe_32e]
+# Granularity ablation: coarser 32 experts top-4 (same total expert capacity as 64E)
+vocab_size = 65536
+d_model = 1024
+n_layers = 16
+n_heads = 16
+n_kv_heads = 4
+n_experts = 32
+top_k = 4
+d_ff_dense = 2560
+d_ff_shared = 512
+d_ff_expert = 512
+seq_len = 4096
+rope_theta = 1000000.0
+use_mtp = true
+mtp_loss_weight = 0.3
+attn_gate = "elementwise"
+qk_norm = true
+seq_aux_alpha = 1e-4
+moe_bias_lr = 1e-3
+tie_word_embeddings = false
