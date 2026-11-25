@@ -1,9 +1,29 @@
-"""Long-context NLL and BPB bucket evaluator for FemtoScienceMoE checkpoints."""
+"""Long-context NLL / bits-per-byte by position bucket for FemtoScienceMoE checkpoints.
+
+Each domain contributes ``--seqs-per-domain`` contiguous, non-overlapping ``--seq-len`` windows from
+the start of ``<data-root>/<domain>/val.bin``. A window is a packed stream of documents separated
+by EOS, so it can be scored in two ways (``--modes``):
+
+``window``  positions run 0..seq_len-1 across the whole window and attention is plain causal, so a
+            token late in the window attends to every earlier (unrelated) document. This is the
+            mode behind the README long-context table. Buckets are by offset in the window.
+``doc``     training-time packing semantics (``eval.py --doc-mask``): RoPE positions restart after
+            every EOS and attention is restricted to the current document (FlexAttention block mask
+            on CUDA). Reported twice: by window offset (``buckets``, comparable to ``window``) and
+            by position inside the document (``doc_buckets``), which is what actually measures use
+            of long context. Short-document domains (e.g. DNA, ~4K-token chunks) simply have no
+            tokens in the high ``doc_buckets``; the table reports token counts so empty or thin
+            buckets are visible.
+
+Bytes are counted exactly per token (byte-level BPE pieces, atomic modality tokens as their
+literal), so bucket BPB = sum(NLL) / ln 2 / sum(bytes) over the tokens in that bucket.
+"""
 
 from __future__ import annotations
 
 import argparse
 import contextlib
+import itertools
 import json
 import math
 import os
@@ -15,6 +35,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from femtoscience.data.loader import compute_position_and_doc_ids
 from femtoscience.model import FemtoScienceMoE, ModelConfig
 from femtoscience.tokenizer import FemtoScienceTokenizer
 
@@ -26,6 +47,7 @@ POSITION_BUCKETS: list[tuple[int, int]] = [
     (8192, 12288),
     (12288, 16384),
 ]
+MODES = ("window", "doc")
 
 
 def _bucket_label(lo: int, hi: int) -> str:
@@ -67,6 +89,37 @@ def load_domain_val_chunks(
     return chunks
 
 
+def _domain_eos_id(data_root: Path, domain: str, default: int) -> int:
+    manifest = Path(data_root) / domain / "manifest.json"
+    if manifest.exists():
+        return int(json.loads(manifest.read_text()).get("eos_id", default))
+    return default
+
+
+def token_byte_lengths(tokenizer: FemtoScienceTokenizer) -> np.ndarray:
+    """Exact UTF-8 byte length that each token id contributes to ``tokenizer.decode``."""
+    raw = tokenizer._tok
+    n = raw.get_vocab_size()
+    out = np.zeros(n, dtype=np.int64)
+    added = {tid: tok.content for tid, tok in raw.get_added_tokens_decoder().items()}
+    for tid in range(n):
+        literal = tokenizer._atomic_id_to_literal.get(tid)
+        if literal is not None:
+            out[tid] = len(literal.encode("utf-8"))
+        elif tid in added:
+            out[tid] = len(added[tid].encode("utf-8"))
+        else:
+            piece = raw.id_to_token(tid)
+            out[tid] = len(piece) if piece is not None else 0  # byte-level BPE: one char per byte
+    return out
+
+
+def doc_positions(x: np.ndarray, eos_id: int) -> np.ndarray:
+    """Position of each input token inside its document (resets right after EOS), as in training."""
+    pos, _ = compute_position_and_doc_ids(torch.from_numpy(x[None, :]), eos_id)
+    return pos[0].numpy()
+
+
 @torch.no_grad()
 def _score_chunks_per_token(
     model: FemtoScienceMoE,
@@ -75,12 +128,16 @@ def _score_chunks_per_token(
     batch_size: int,
     device: torch.device,
     seq_chunk_size: int = 512,
+    mode: str = "window",
+    eos_id: int | None = None,
 ) -> list[np.ndarray]:
-    """Compute per-token cross-entropy NLL using chunked projection along sequence axis."""
+    """Per-token cross-entropy NLL using chunked projection along the sequence axis."""
+    if mode not in MODES:
+        raise ValueError(f"Unknown mode {mode!r}; expected one of {MODES}")
+    if mode == "doc" and eos_id is None:
+        raise ValueError("mode='doc' needs eos_id")
     amp_ctx = (
-        torch.autocast(device_type="cuda", dtype=torch.bfloat16)
-        if device.type == "cuda"
-        else contextlib.nullcontext()
+        torch.autocast(device_type="cuda", dtype=torch.bfloat16) if device.type == "cuda" else contextlib.nullcontext()
     )
     lm_w = model.lm_head.weight
     vocab_size = model.cfg.vocab_size
@@ -95,7 +152,11 @@ def _score_chunks_per_token(
         y = torch.from_numpy(y_np).to(device, non_blocking=(device.type == "cuda"))
 
         with amp_ctx:
-            h_norm = model.forward_norm_hidden(x)
+            if mode == "doc":
+                pos_ids, doc_ids = compute_position_and_doc_ids(x, int(eos_id))
+                h_norm = model.forward_norm_hidden(x, position_ids=pos_ids, doc_ids=doc_ids)
+            else:
+                h_norm = model.forward_norm_hidden(x)
 
         batch_nll = torch.empty((len(batch), seq_len_b), dtype=torch.float32)
         for c0 in range(0, seq_len_b, seq_chunk_size):
@@ -113,107 +174,115 @@ def _score_chunks_per_token(
     return nlls_per_seq
 
 
-def _aggregate_stats(
-    nll_sum: float, tok_count: int, byte_count: int
-) -> dict[str, float | int | None]:
+def _aggregate_stats(nll_sum: float, tok_count: int, byte_count: int) -> dict[str, float | int | None]:
     if tok_count <= 0:
-        return {
-            "tokens": 0,
-            "bytes": 0,
-            "bytes_per_token": None,
-            "nll": None,
-            "ppl": None,
-            "bpb": None,
-        }
+        return {"tokens": 0, "bytes": 0, "bytes_per_token": None, "nll": None, "ppl": None, "bpb": None}
     mean_nll = nll_sum / tok_count
-    bpt = byte_count / tok_count
-    bpb = (nll_sum / math.log(2.0)) / byte_count if byte_count > 0 else None
     return {
         "tokens": int(tok_count),
         "bytes": int(byte_count),
-        "bytes_per_token": bpt,
+        "bytes_per_token": byte_count / tok_count,
         "nll": mean_nll,
         "ppl": math.exp(min(20.0, mean_nll)),
-        "bpb": bpb,
+        "bpb": (nll_sum / math.log(2.0)) / byte_count if byte_count > 0 else None,
     }
+
+
+def _bucketize(nlls: list[np.ndarray], keys: list[np.ndarray], byte_lens: list[np.ndarray]) -> dict[str, list[float]]:
+    """Sum (nll, tokens, bytes) per position bucket, bucketing token i by ``keys[i]``."""
+    out: dict[str, list[float]] = {}
+    for lo, hi in POSITION_BUCKETS:
+        acc = [0.0, 0.0, 0.0]
+        for nll, key, nb in zip(nlls, keys, byte_lens):
+            sel = (key >= lo) & (key < hi)
+            acc[0] += float(nll[sel].sum())
+            acc[1] += float(sel.sum())
+            acc[2] += float(nb[sel].sum())
+        out[_bucket_label(lo, hi)] = acc
+    return out
 
 
 def evaluate_checkpoint_long_context(
     model: FemtoScienceMoE,
-    tokenizer: FemtoScienceTokenizer,
     *,
     domain_chunks: dict[str, list[tuple[np.ndarray, np.ndarray]]],
-    domain_bucket_bytes: dict[str, dict[str, int]],
-    domain_total_bytes: dict[str, int],
+    domain_eos: dict[str, int],
+    byte_table: np.ndarray,
     batch_size: int,
     device: torch.device,
+    mode: str = "window",
     seq_chunk_size: int = 512,
 ) -> dict[str, Any]:
-    """Evaluate one loaded FemtoScienceMoE checkpoint across domains and position buckets."""
+    """Evaluate one loaded checkpoint in one attention mode across domains and position buckets."""
     model.eval()
     model.clear_rollout_cache()
 
-    buckets_total: dict[str, list[float]] = {
-        _bucket_label(lo, hi): [0.0, 0.0, 0.0] for lo, hi in POSITION_BUCKETS
-    }
-    overall_nll = 0.0
-    overall_tok = 0
-    overall_bytes = 0
+    labels = [_bucket_label(lo, hi) for lo, hi in POSITION_BUCKETS]
+    tot_win = {lbl: [0.0, 0.0, 0.0] for lbl in labels}
+    tot_doc = {lbl: [0.0, 0.0, 0.0] for lbl in labels}
+    overall = [0.0, 0, 0]
     domains_out: dict[str, Any] = {}
 
     for domain, chunks in domain_chunks.items():
         if not chunks:
             continue
-        seq_nlls = _score_chunks_per_token(
-            model,
-            chunks,
-            batch_size=batch_size,
-            device=device,
-            seq_chunk_size=seq_chunk_size,
+        eos = domain_eos[domain]
+        nlls = _score_chunks_per_token(
+            model, chunks, batch_size=batch_size, device=device, seq_chunk_size=seq_chunk_size, mode=mode, eos_id=eos
         )
-
-        dom_nll = 0.0
-        dom_tok = 0
-        dom_bytes = domain_total_bytes[domain]
-        dom_buckets: dict[str, Any] = {}
-
-        for lo, hi in POSITION_BUCKETS:
-            lbl = _bucket_label(lo, hi)
-            b_nll = 0.0
-            b_tok = 0
-            for arr in seq_nlls:
-                if lo >= len(arr):
-                    continue
-                hi_eff = min(hi, len(arr))
-                b_nll += float(arr[lo:hi_eff].sum())
-                b_tok += hi_eff - lo
-            b_bytes = domain_bucket_bytes[domain][lbl]
-            dom_buckets[lbl] = _aggregate_stats(b_nll, b_tok, b_bytes)
-            buckets_total[lbl][0] += b_nll
-            buckets_total[lbl][1] += b_tok
-            buckets_total[lbl][2] += b_bytes
-
-        for arr in seq_nlls:
-            dom_nll += float(arr.sum())
-            dom_tok += len(arr)
-
-        overall_nll += dom_nll
-        overall_tok += dom_tok
-        overall_bytes += dom_bytes
-        domains_out[domain] = {
+        byte_lens = [byte_table[y] for _x, y in chunks]
+        win_keys = [np.arange(len(x)) for x, _y in chunks]
+        win = _bucketize(nlls, win_keys, byte_lens)
+        dom_nll = float(sum(a.sum() for a in nlls))
+        dom_tok = int(sum(len(a) for a in nlls))
+        dom_bytes = int(sum(b.sum() for b in byte_lens))
+        entry: dict[str, Any] = {
             "n_seqs": len(chunks),
             "overall": _aggregate_stats(dom_nll, dom_tok, dom_bytes),
-            "buckets": dom_buckets,
+            "buckets": {lbl: _aggregate_stats(v[0], int(v[1]), int(v[2])) for lbl, v in win.items()},
         }
+        for lbl, v in win.items():
+            for k in range(3):
+                tot_win[lbl][k] += v[k]
+        if mode == "doc":
+            doc_keys = [doc_positions(x, eos) for x, _y in chunks]
+            doc = _bucketize(nlls, doc_keys, byte_lens)
+            entry["doc_buckets"] = {lbl: _aggregate_stats(v[0], int(v[1]), int(v[2])) for lbl, v in doc.items()}
+            for lbl, v in doc.items():
+                for k in range(3):
+                    tot_doc[lbl][k] += v[k]
+        overall[0] += dom_nll
+        overall[1] += dom_tok
+        overall[2] += dom_bytes
+        domains_out[domain] = entry
 
-    overall_buckets = {
-        lbl: _aggregate_stats(vals[0], int(vals[1]), int(vals[2]))
-        for lbl, vals in buckets_total.items()
-    }
-    return {
-        "overall": _aggregate_stats(overall_nll, overall_tok, overall_bytes),
-        "buckets": overall_buckets,
+    out: dict[str, Any] = {
+        "overall": _aggregate_stats(overall[0], int(overall[1]), int(overall[2])),
+        "buckets": {lbl: _aggregate_stats(v[0], int(v[1]), int(v[2])) for lbl, v in tot_win.items()},
         "domains": domains_out,
+    }
+    if mode == "doc":
+        out["doc_buckets"] = {lbl: _aggregate_stats(v[0], int(v[1]), int(v[2])) for lbl, v in tot_doc.items()}
+    return out
+
+
+def domain_doc_stats(chunks: list[tuple[np.ndarray, np.ndarray]], eos_id: int) -> dict[str, Any]:
+    """Document-length statistics of the scored windows (segments between EOS tokens)."""
+    lens: list[int] = []
+    n_eos = 0
+    for x, _y in chunks:
+        cuts = np.flatnonzero(x == eos_id)
+        n_eos += len(cuts)
+        bounds = np.concatenate([[-1], cuts, [len(x) - 1]])
+        lens.extend(int(b - a) for a, b in itertools.pairwise(bounds) if b > a)
+    if not lens:
+        return {"segments": 0}
+    arr = np.asarray(lens)
+    return {
+        "eos_per_window": n_eos / max(1, len(chunks)),
+        "segments": len(lens),
+        "median_segment_tokens": float(np.median(arr)),
+        "max_segment_tokens": int(arr.max()),
     }
 
 
@@ -224,73 +293,56 @@ def _fmt_opt(val: float | None, digits: int = 4) -> str:
 
 
 def format_long_context_markdown(report: dict[str, Any]) -> str:
-    """Format checkpoint comparison & per-domain bucket BPB tables in Markdown."""
-    bucket_labels = [_bucket_label(lo, hi) for lo, hi in POSITION_BUCKETS]
-    lines = [
-        f"# Long-Context Evaluation (seq_len={report['seq_len']})",
-        "",
-        "## Checkpoint Summary (BPB across Position Buckets)",
-        "| Checkpoint | Step | Train Seq | Overall NLL | Overall BPB | Bytes/Tok | "
-        + " | ".join(bucket_labels)
-        + " |",
-        "|---|---:|---:|---:|---:|---:|" + "|".join("---:" for _ in bucket_labels) + "|",
-    ]
-    for entry in report["checkpoints"]:
-        ov = entry["overall"]
-        b_cells = [_fmt_opt(entry["buckets"][lbl]["bpb"]) for lbl in bucket_labels]
-        lines.append(
-            f"| `{entry['label']}` | {entry['step']:,} | {entry['train_seq_len']:,} | "
-            f"{_fmt_opt(ov['nll'])} | {_fmt_opt(ov['bpb'])} | {_fmt_opt(ov['bytes_per_token'], 3)} | "
-            + " | ".join(b_cells)
-            + " |"
-        )
-
-    lines.extend(
-        [
+    """Per-mode checkpoint summaries and per-domain bucket BPB tables in Markdown."""
+    labels = [_bucket_label(lo, hi) for lo, hi in POSITION_BUCKETS]
+    lines = [f"# Long-context evaluation (seq_len={report['seq_len']}, {report['seqs_per_domain']} windows/domain)"]
+    stats = report.get("domain_doc_stats", {})
+    if stats:
+        lines += [
             "",
-            "## Per-Domain Breakdown (BPB)",
-            "| Checkpoint | Domain | Seqs | Overall NLL | Overall BPB | "
-            + " | ".join(bucket_labels)
-            + " |",
-            "|---|---|---:|---:|---:|" + "|".join("---:" for _ in bucket_labels) + "|",
+            "| Domain | EOS / window | Segments | Median segment tokens | Max segment tokens |",
+            "|---|---:|---:|---:|---:|",
         ]
-    )
-    for entry in report["checkpoints"]:
-        for dom, dom_res in entry["domains"].items():
-            ov = dom_res["overall"]
-            b_cells = [_fmt_opt(dom_res["buckets"][lbl]["bpb"]) for lbl in bucket_labels]
+        for dom, s in stats.items():
             lines.append(
-                f"| `{entry['label']}` | `{dom}` | {dom_res['n_seqs']} | "
-                f"{_fmt_opt(ov['nll'])} | {_fmt_opt(ov['bpb'])} | "
-                + " | ".join(b_cells)
-                + " |"
+                f"| `{dom}` | {_fmt_opt(s.get('eos_per_window'), 1)} | {s.get('segments', 0)} | "
+                f"{_fmt_opt(s.get('median_segment_tokens'), 0)} | {s.get('max_segment_tokens', '—')} |"
             )
-    return "\n".join(lines)
 
-
-def _precompute_domain_bytes(
-    tokenizer: FemtoScienceTokenizer,
-    domain_chunks: dict[str, list[tuple[np.ndarray, np.ndarray]]],
-) -> tuple[dict[str, dict[str, int]], dict[str, int]]:
-    bucket_bytes: dict[str, dict[str, int]] = {}
-    total_bytes: dict[str, int] = {}
-    for domain, chunks in domain_chunks.items():
-        dom_b_map = {_bucket_label(lo, hi): 0 for lo, hi in POSITION_BUCKETS}
-        dom_tot = 0
-        for _x, y in chunks:
-            y_list = y.tolist()
-            dom_tot += len(tokenizer.decode(y_list, skip_special_tokens=False).encode("utf-8"))
-            for lo, hi in POSITION_BUCKETS:
-                if lo >= len(y_list):
+    def _table(title: str, key: str, mode: str, with_tokens: bool) -> None:
+        lines.extend(["", f"## {title}", "| Checkpoint | Domain | Overall BPB | " + " | ".join(labels) + " |"])
+        lines.append("|---|---|---:|" + "---:|" * len(labels))
+        for entry in report["checkpoints"]:
+            res = entry["modes"].get(mode)
+            if res is None:
+                continue
+            rows = [("all", res)] + list(res["domains"].items())
+            for dom, r in rows:
+                if key not in r:
                     continue
-                hi_eff = min(hi, len(y_list))
-                lbl = _bucket_label(lo, hi)
-                dom_b_map[lbl] += len(
-                    tokenizer.decode(y_list[lo:hi_eff], skip_special_tokens=False).encode("utf-8")
+                cells = []
+                for lbl in labels:
+                    b = r[key][lbl]
+                    cell = _fmt_opt(b["bpb"])
+                    if with_tokens and b["tokens"]:
+                        cell += f" ({b['tokens']:,})"
+                    cells.append(cell)
+                lines.append(
+                    f"| `{entry['label']}` | `{dom}` | {_fmt_opt(r['overall']['bpb'])} | " + " | ".join(cells) + " |"
                 )
-        bucket_bytes[domain] = dom_b_map
-        total_bytes[domain] = dom_tot
-    return bucket_bytes, total_bytes
+
+    modes = report.get("modes", [])
+    if "window" in modes:
+        _table("window: no doc mask, positions 0..L-1 (BPB by window offset)", "buckets", "window", False)
+    if "doc" in modes:
+        _table("doc: EOS position reset + doc mask (BPB by window offset)", "buckets", "doc", False)
+        _table(
+            "doc: EOS position reset + doc mask (BPB by position inside the document, tokens)",
+            "doc_buckets",
+            "doc",
+            True,
+        )
+    return "\n".join(lines)
 
 
 def run_long_context_eval(
@@ -304,29 +356,27 @@ def run_long_context_eval(
     batch_size: int = 1,
     device: str = "cpu",
     seq_chunk_size: int = 512,
+    modes: tuple[str, ...] | list[str] = ("window",),
 ) -> dict[str, Any]:
     tok = FemtoScienceTokenizer.load(tokenizer_path)
     dev = torch.device(device)
+    byte_table = token_byte_lengths(tok)
 
     domain_chunks: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {}
+    domain_eos: dict[str, int] = {}
     for dom in domains:
-        chunks = load_domain_val_chunks(
-            data_root, dom, seq_len=seq_len, seqs_per_domain=seqs_per_domain
-        )
+        chunks = load_domain_val_chunks(data_root, dom, seq_len=seq_len, seqs_per_domain=seqs_per_domain)
         if chunks:
             domain_chunks[dom] = chunks
+            domain_eos[dom] = _domain_eos_id(data_root, dom, tok.eos_id)
         else:
             print(f"[WARN] Skipping domain {dom!r}: missing or empty val.bin under {data_root}", flush=True)
-
     if not domain_chunks:
         raise FileNotFoundError(f"No valid val.bin chunks found under {data_root} for {domains}")
-
-    domain_bucket_bytes, domain_total_bytes = _precompute_domain_bytes(tok, domain_chunks)
 
     checkpoints_out: list[dict[str, Any]] = []
     model: FemtoScienceMoE | None = None
     prev_cfg: ModelConfig | None = None
-
     for ckpt_path in ckpt_paths:
         if not ckpt_path.exists():
             print(f"[WARN] Skipping missing checkpoint: {ckpt_path}", flush=True)
@@ -345,28 +395,29 @@ def run_long_context_eval(
         model.load_state_dict(ckpt["model"], strict=True)
         del ckpt
 
-        res = evaluate_checkpoint_long_context(
-            model,
-            tok,
-            domain_chunks=domain_chunks,
-            domain_bucket_bytes=domain_bucket_bytes,
-            domain_total_bytes=domain_total_bytes,
-            batch_size=batch_size,
-            device=dev,
-            seq_chunk_size=seq_chunk_size,
-        )
-        label = f"{ckpt_path.parent.name}/{ckpt_path.name}@{step}"
+        per_mode = {
+            mode: evaluate_checkpoint_long_context(
+                model,
+                domain_chunks=domain_chunks,
+                domain_eos=domain_eos,
+                byte_table=byte_table,
+                batch_size=batch_size,
+                device=dev,
+                mode=mode,
+                seq_chunk_size=seq_chunk_size,
+            )
+            for mode in modes
+        }
         checkpoints_out.append(
             {
-                "label": label,
+                "label": f"{ckpt_path.parent.name}/{ckpt_path.name}@{step}",
                 "ckpt": str(ckpt_path),
                 "step": step,
                 "train_seq_len": int(cfg.seq_len),
                 "wall_s": round(time.perf_counter() - t0, 2),
-                **res,
+                "modes": per_mode,
             }
         )
-
     if not checkpoints_out:
         raise FileNotFoundError(f"No readable checkpoints found in {ckpt_paths}")
 
@@ -374,7 +425,9 @@ def run_long_context_eval(
         "seq_len": seq_len,
         "seqs_per_domain": seqs_per_domain,
         "domains": list(domain_chunks.keys()),
+        "modes": list(modes),
         "position_buckets": [_bucket_label(lo, hi) for lo, hi in POSITION_BUCKETS],
+        "domain_doc_stats": {d: domain_doc_stats(c, domain_eos[d]) for d, c in domain_chunks.items()},
         "checkpoints": checkpoints_out,
     }
 
@@ -387,38 +440,35 @@ def main() -> None:
     parser.add_argument("--tokenizer", type=Path, required=True)
     parser.add_argument("--data-root", type=Path, required=True)
     parser.add_argument("--domains", nargs="+", default=["papers", "code", "stem_edu", "dna"])
-    parser.add_argument(
-        "--seq-len",
-        "--max-seq-len",
-        dest="seq_len",
-        type=int,
-        default=16384,
-    )
+    parser.add_argument("--seq-len", "--max-seq-len", dest="seq_len", type=int, default=16384)
     parser.add_argument("--seqs-per-domain", type=int, default=8)
     parser.add_argument("--batch-size", type=int, default=1)
     parser.add_argument("--seq-chunk-size", type=int, default=512)
+    parser.add_argument(
+        "--modes",
+        nargs="+",
+        choices=MODES,
+        default=list(MODES),
+        help="window = no doc mask; doc = EOS reset + doc mask",
+    )
     parser.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--out-json", type=Path, default=None)
     args = parser.parse_args()
 
-    ckpts = [Path(os.path.expandvars(str(p))) for p in args.ckpts]
-    tokenizer = Path(os.path.expandvars(str(args.tokenizer)))
-    data_root = Path(os.path.expandvars(str(args.data_root)))
     out_json = Path(os.path.expandvars(str(args.out_json))) if args.out_json else None
-
     report = run_long_context_eval(
-        ckpt_paths=ckpts,
-        tokenizer_path=tokenizer,
-        data_root=data_root,
+        ckpt_paths=[Path(os.path.expandvars(str(p))) for p in args.ckpts],
+        tokenizer_path=Path(os.path.expandvars(str(args.tokenizer))),
+        data_root=Path(os.path.expandvars(str(args.data_root))),
         domains=list(args.domains),
         seq_len=args.seq_len,
         seqs_per_domain=args.seqs_per_domain,
         batch_size=args.batch_size,
         device=args.device,
         seq_chunk_size=args.seq_chunk_size,
+        modes=list(args.modes),
     )
     print(format_long_context_markdown(report), flush=True)
-
     if out_json is not None:
         out_json.parent.mkdir(parents=True, exist_ok=True)
         out_json.write_text(json.dumps(report, indent=2), encoding="utf-8")

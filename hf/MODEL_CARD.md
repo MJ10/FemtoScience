@@ -149,7 +149,8 @@ Licenses of the training sources differ; see their dataset cards.
 0.7482, math 0.4490, code 0.4594, chemistry 0.5153, proteins 1.3556, DNA 1.8110, agentic 0.1984.
 
 **Long context** (BPB at token positions 12K–16K, Stage 1 → Stage 3): papers 0.6433 → 0.5415,
-code 0.6431 → 0.4640, STEM edu 0.8251 → 0.7411.
+code 0.6431 → 0.4640, STEM edu 0.8251 → 0.7411. With document masking, DNA 1.7760 → 1.7542
+(without it, DNA windows span unrelated genome slices and are not meaningful).
 
 **CORE** (22 tasks, centered): **0.2510** (GPT-2 XL 1.5B: 0.2565).
 

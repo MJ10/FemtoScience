@@ -112,14 +112,21 @@ Stages 2b and 3 are evaluated at 16K with document masking.
 
 ### Long context (BPB in the 12K–16K position bucket of 16K windows)
 
-| Domain | Stage 1 (trained at 4K) | Stage 3 (16K) |
-|---|---:|---:|
-| papers | 0.6433 | **0.5415** |
-| code | 0.6431 | **0.4640** |
-| stem_edu | 0.8251 | **0.7411** |
+| Domain | Stage 1 (trained at 4K) | Stage 3 (16K) | Stage 1, doc-masked | Stage 3, doc-masked |
+|---|---:|---:|---:|---:|
+| papers | 0.6433 | **0.5415** | 0.6029 | **0.5367** |
+| code | 0.6431 | **0.4640** | 0.5361 | **0.4508** |
+| stem_edu | 0.8251 | **0.7411** | 0.7660 | **0.7337** |
+| dna | — | — | 1.7760 | **1.7542** |
 
-(`scripts/eval_long_context.py`, 8 × 16,384-token windows per domain, no document masking. DNA windows
-are omitted: without EOS resets they span unrelated genome slices and are not meaningful.)
+(`scripts/eval_long_context.py`, 8 × 16,384-token windows per domain, bucketed by offset in the window.
+The first two columns score packed windows without document masking, so late positions can attend across
+document boundaries; DNA is omitted there because its windows span unrelated genome slices. The
+doc-masked columns (`--modes doc`) reset attention at every EOS, as in Stage 2b/3 training. With the mask,
+DNA BPB is flat at 1.75–1.85 in every bucket and Stage 3 is better than Stage 1 in each. Most documents are
+shorter than 12K tokens (every DNA document is 4,099 tokens, the longest code document 9,191), so the
+doc-masked 12K–16K bucket mostly measures late window positions inside shorter documents;
+`--modes doc` also reports BPB by position inside the document, with token counts.)
 
 ### CORE (22 tasks, centered accuracy, zero prompt prefix)
 
@@ -138,9 +145,11 @@ Progression during Stage 1: 0.169 (25k steps) → 0.198 (50k) → 0.208 (75k) �
 
 "SMILES balanced" is the share of greedy `[START_SMILES]` completions with balanced brackets and rings, not RDKit validity. RDKit validity of the same completions is much lower: 1.25% for Stage 3 and 6.25% for Stage 1 (22.5% and 33.75% for plain-text SMILES prompts); Galactica's RDKit numbers are not yet measured.
 
-**TODO:** the multimodal evaluation harness behind this table is not part of this release yet; the
-numbers are reported from the project's evaluation logs. A re-run on different GPUs reproduces the
-likelihood probes within 3e-4 and the multiple-choice columns within 1.5 points.
+Numbers are from the project's evaluation logs, produced by the harness in
+`src/femtoscience/eval_multimodal.py` (base prompt `Question: …\nAnswer:`, zero-shot; `scripts/stage_eval_data.py`
+stages the benchmark data and `scripts/eval_base_job.sh` runs the full table). A re-run on different GPUs and
+torch versions reproduces the likelihood probes within 3e-4 and the multiple-choice columns within 1.5 points
+(1–3 near-tied items per subset).
 
 ### Design ablations (149M-total proxy, 262M tokens, val BPB, lower is better)
 
@@ -232,7 +241,9 @@ Paths are configured through environment variables; nothing in the code is tied 
      --stage ablation_2b --doc-mask --max-batches 2 --batch-size 4                # per-domain BPB
    python -m femtoscience.eval_core --ckpt $CKPT --tokenizer $FEMTOSCIENCE_TOKENIZER --out-json core.json   # CORE
    python scripts/eval_long_context.py --ckpts $S1 $S3 --tokenizer $FEMTOSCIENCE_TOKENIZER \
-     --data-root $FEMTOSCIENCE_DATA_ROOT --out-json long_ctx.json                        # position buckets
+     --data-root $FEMTOSCIENCE_DATA_ROOT --modes window doc --out-json long_ctx.json     # position buckets
+   python -m femtoscience.eval_multimodal --ckpt $CKPT --tokenizer $FEMTOSCIENCE_TOKENIZER \
+     --cache-dir $FEMTOSCIENCE_EVAL_CACHE --out-json mm.json                            # scientific probes
    ```
 5. **Release conversion** (CPU, ~12 GB RAM per checkpoint; drops optimizer state, writes bf16 safetensors,
    verifies HF-vs-native logit parity and bf16-vs-fp32 NLL):
@@ -256,10 +267,11 @@ src/femtoscience/
   data/           prepare.py / pipeline.py (sharding), loader.py (multi-domain packed loader, prefetch)
   train.py        DDP pretraining loop (stage transitions, resume, SIGUSR1-safe checkpoints)
   eval.py, eval_core.py   per-domain BPB, CORE 22-task
+  eval_multimodal.py      zero-shot scientific probes (protein, DMS, DNA, SMILES, ChemBench, LAB-Bench, …)
   infer.py        KV-cached decoding and lossless MTP-1 speculative decoding
   hub.py, convert.py, export_hf.py   release loading / conversion / HF remote code
   bench.py        throughput and kernel-parity micro-benchmarks
-scripts/   Slurm wrappers, stage launcher, conversion job, long-context eval
+scripts/   Slurm wrappers, stage launcher, conversion job, long-context and scientific-probe evals
 examples/  native and transformers generation
 docs/      DATA_SOURCES.md (upstream of the local Parquet mirrors)
 hf/        model card template and upload commands
