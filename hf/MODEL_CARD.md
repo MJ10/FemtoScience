@@ -155,12 +155,14 @@ code 0.6431 → 0.4640, STEM edu 0.8251 → 0.7411.
 
 **Scientific probes** (vs Galactica):
 
-| Model | Active | Protein bits ↑ | ProteinGym DMS ρ ↑ | DNA MCC ↑ | SMILES valid ↑ | ChemBench ↑ | LAB-Bench ↑ | PubMedQA ↑ | SciQ ↑ |
+| Model | Active | Protein bits ↑ | ProteinGym DMS ρ ↑ | DNA MCC ↑ | SMILES balanced ↑ | ChemBench ↑ | LAB-Bench ↑ | PubMedQA ↑ | SciQ ↑ |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Galactica-125M | 125M | 0.0597 | -0.0029 | 0.4395 | 0.7875 | 0.2643 | 0.1850 | 0.5350 | 0.5900 |
 | Galactica-1.3B | 1,315M | 0.0762 | 0.0202 | 0.4621 | 0.8375 | 0.3240 | 0.2479 | 0.5550 | 0.7450 |
 | FemtoScience Stage 1 | 229M | 0.2015 | 0.0814 | 0.4543 | 0.2000 | 0.2812 | 0.2258 | 0.5600 | 0.7000 |
 | FemtoScience Stage 3 | 229M | 0.2260 | 0.1031 | 0.4751 | 0.2250 | 0.3094 | 0.2334 | 0.4050 | 0.7000 |
+
+"SMILES balanced" is the share of greedy `[START_SMILES]` completions with balanced brackets and rings, not RDKit validity. RDKit validity of the same completions is much lower: 1.25% for Stage 3 and 6.25% for Stage 1 (22.5% and 33.75% for plain-text SMILES prompts); Galactica's RDKit numbers are not yet measured.
 
 ## Intended use
 
@@ -172,7 +174,7 @@ protein/DNA/chemistry representations, MoE and long-context studies, and as a ba
 - Base model: generations can be fluent but wrong, including invalid molecules, implausible sequences
   and fabricated citations. Do not use outputs as scientific or medical facts without verification.
 - Small capacity (229M active): weak multi-step arithmetic and exact symbolic manipulation; generated SMILES
-  are valid far less often than Galactica-1.3B's.
+  are rarely valid (RDKit validity 1.25% for span-tagged SMILES at Stage 3).
 - DNA modelling is close to the per-base entropy floor; protein modelling is limited.
 - English-centric; web text and model-generated reasoning traces carry their own biases and errors.
 - Not intended for clinical or safety-critical decisions, or for designing harmful biological or chemical agents.

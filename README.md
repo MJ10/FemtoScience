@@ -129,15 +129,18 @@ Progression during Stage 1: 0.169 (25k steps) → 0.198 (50k) → 0.208 (75k) �
 
 ### Scientific probes vs Galactica
 
-| Model | Active params | Protein bits ↑ | ProteinGym DMS ρ ↑ | DNA MCC ↑ | SMILES valid ↑ | ChemBench ↑ | LAB-Bench ↑ | PubMedQA ↑ | SciQ ↑ |
+| Model | Active params | Protein bits ↑ | ProteinGym DMS ρ ↑ | DNA MCC ↑ | SMILES balanced ↑ | ChemBench ↑ | LAB-Bench ↑ | PubMedQA ↑ | SciQ ↑ |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Galactica-125M | 125M | 0.0597 | -0.0029 | 0.4395 | 0.7875 | 0.2643 | 0.1850 | 0.5350 | 0.5900 |
 | Galactica-1.3B | 1,315M | 0.0762 | 0.0202 | 0.4621 | **0.8375** | **0.3240** | **0.2479** | 0.5550 | **0.7450** |
 | FemtoScience Stage 1 | 229M | 0.2015 | 0.0814 | 0.4543 | 0.2000 | 0.2812 | 0.2258 | **0.5600** | 0.7000 |
 | FemtoScience Stage 3 | 229M | **0.2260** | **0.1031** | **0.4751** | 0.2250 | 0.3094 | 0.2334 | 0.4050 | 0.7000 |
 
+"SMILES balanced" is the share of greedy `[START_SMILES]` completions with balanced brackets and rings, not RDKit validity. RDKit validity of the same completions is much lower: 1.25% for Stage 3 and 6.25% for Stage 1 (22.5% and 33.75% for plain-text SMILES prompts); Galactica's RDKit numbers are not yet measured.
+
 **TODO:** the multimodal evaluation harness behind this table is not part of this release yet; the
-numbers are reported from the project's evaluation logs.
+numbers are reported from the project's evaluation logs. A re-run on different GPUs reproduces the
+likelihood probes within 3e-4 and the multiple-choice columns within 1.5 points.
 
 ### Design ablations (149M-total proxy, 262M tokens, val BPB, lower is better)
 
@@ -272,7 +275,7 @@ uv sync --extra hf --extra data && uv run pytest -q && uv run ruff check .
 - A **base** model: it continues text and is not instruction-tuned or safety-tuned. Output may be
   factually wrong, including plausible-looking but invalid molecules, sequences and citations.
 - Small active size (229M): weak at multi-step arithmetic and exact symbolic manipulation; generated
-  SMILES validity is far below Galactica-1.3B.
+  SMILES are rarely valid (RDKit validity 1.25% for span-tagged SMILES at Stage 3).
 - DNA modelling is near the uniform-base entropy (≈1.8 BPB); proteins ≈1.36 BPB.
 - English-centric; the corpus includes web text and model-generated reasoning traces with their biases.
 - Not for clinical, diagnostic or safety-critical use, or for designing harmful biological or chemical agents.
