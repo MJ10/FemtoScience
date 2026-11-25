@@ -150,6 +150,7 @@ def test_two_stage_train_convert_and_reload(tmp_path: Path, monkeypatch: pytest.
         "checksums.sha256",
     ):
         assert (out / name).exists(), name
+    assert not (out / "__pycache__").exists()
     meta = json.loads((out / "training_metadata.json").read_text())
     assert meta["step"] == 4 and meta["context_length"] == 128 and meta["tokens_per_step"] == 2 * 128
     assert "data_root" not in meta["train_args"] and "run_dir" not in meta["train_args"]

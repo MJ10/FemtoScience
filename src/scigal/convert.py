@@ -29,6 +29,7 @@ import argparse
 import hashlib
 import json
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -122,7 +123,13 @@ def convert_checkpoint(
 
     # 1) HF bundle: model.safetensors (trunk only) + config + remote code + tokenizer.
     #    export_hf_from_model verifies tokenizer round-trips and HF-vs-native logit parity.
-    report = export_hf_from_model(model, tok, out_dir, dtype="bf16", keep_mtp=False, verify=verify)
+    dont_write = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True  # verification imports the remote-code files from out_dir
+    try:
+        report = export_hf_from_model(model, tok, out_dir, dtype="bf16", keep_mtp=False, verify=verify)
+    finally:
+        sys.dont_write_bytecode = dont_write
+        shutil.rmtree(out_dir / "__pycache__", ignore_errors=True)
     meta_src = Path(tokenizer_dir) / "scigal_meta.json"
     if meta_src.exists():
         shutil.copy2(meta_src, out_dir / "scigal_meta.json")
