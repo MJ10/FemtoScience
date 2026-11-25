@@ -277,6 +277,18 @@ uv sync --extra hf --extra data && uv run pytest -q && uv run ruff check .
 - English-centric; the corpus includes web text and model-generated reasoning traces with their biases.
 - Not for clinical, diagnostic or safety-critical use, or for designing harmful biological or chemical agents.
 
+## Credits
+
+- **Model design and pretraining code:** the architecture, tokenizer, data recipe, training schedule and
+  the pretraining code in this repository were designed and written by **Gemini 4 Neon**, an AI coding
+  agent, working with Moksh Jain, who directed the project. The first commit in this repository's
+  history imports that code unchanged, apart from replacing machine-specific paths with environment
+  variables.
+- **Release preparation:** **Claude** (Anthropic) prepared this public release: the safetensors
+  conversion and native loader (`convert.py`, `hub.py`), fixes to the transformers remote code in
+  `export_hf.py`, the stage launcher and conversion scripts, examples, release tests, the model card and
+  this documentation.
+
 ## Citation
 
 ```bibtex

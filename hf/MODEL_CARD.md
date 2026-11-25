@@ -177,6 +177,13 @@ protein/DNA/chemistry representations, MoE and long-context studies, and as a ba
 - English-centric; web text and model-generated reasoning traces carry their own biases and errors.
 - Not intended for clinical or safety-critical decisions, or for designing harmful biological or chemical agents.
 
+## Credits
+
+The model architecture, tokenizer, data recipe, training schedule and pretraining code were designed and
+written by **Gemini 4 Neon**, an AI coding agent, working with Moksh Jain, who directed the project.
+**Claude** (Anthropic) prepared the release: checkpoint conversion, the transformers remote-code fixes,
+tests and this model card.
+
 ## Citation
 
 ```bibtex
