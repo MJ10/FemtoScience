@@ -8,6 +8,7 @@ dir -> reload with femtoscience.hub and through the standalone HF remote code.
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -219,8 +220,24 @@ def test_transformers_remote_code_matches_native(tmp_path: Path) -> None:
 
     hf_tok = transformers.AutoTokenizer.from_pretrained(out, trust_remote_code=True)
     hf = transformers.AutoModelForCausalLM.from_pretrained(out, trust_remote_code=True, dtype=torch.float32).eval()
-    assert hf.config.top_k == cfg.top_k and hf.config.n_experts == cfg.n_experts
+    assert hf.config.num_experts_per_tok == cfg.top_k and hf.config.n_experts == cfg.n_experts
+    assert hf.config.num_hidden_layers == cfg.n_layers and hf.config.hidden_size == cfg.d_model
+    # transformers reserves `top_k`/`use_mtp` for generation; neither may leak into the generation config
+    gen_diff = transformers.GenerationConfig.from_model_config(hf.config).to_diff_dict()
+    assert "top_k" not in gen_diff and "use_mtp" not in gen_diff
     native, _ = load_pretrained(out, "cpu", load_mtp=False)
+    assert native.cfg.top_k == cfg.top_k
+
+    # bundles exported before the rename (config.json with `top_k` / `use_mtp`) still load both ways
+    old = tmp_path / "old_bundle"
+    shutil.copytree(out, old)
+    raw = json.loads((old / "config.json").read_text())
+    raw["top_k"] = raw.pop("num_experts_per_tok")
+    raw["use_mtp"] = raw.pop("mtp_head")
+    (old / "config.json").write_text(json.dumps(raw))
+    hf_old = transformers.AutoModelForCausalLM.from_pretrained(old, trust_remote_code=True, dtype=torch.float32)
+    assert hf_old.config.num_experts_per_tok == cfg.top_k
+    assert load_pretrained(old, "cpu", load_mtp=False)[0].cfg.top_k == cfg.top_k
     text = "Aspirin [START_SMILES]CC(=O)O[END_SMILES] and [START_DNA]ATGC[END_DNA]"
     assert hf_tok.encode(text) == tok.encode(text, add_bos=False)
     x = torch.tensor([hf_tok.encode(text)])
@@ -228,6 +245,13 @@ def test_transformers_remote_code_matches_native(tmp_path: Path) -> None:
         a = hf(x).logits
         b = native.float().eval()(x)["logits"]
     assert torch.allclose(a, b, atol=1e-4)
+
+    # the README / model card snippet: standard tokenizer call + model.generate()
+    enc = hf_tok(text, return_tensors="pt")
+    assert enc["input_ids"].tolist() == x.tolist()
+    with torch.no_grad():
+        gen = hf.generate(**enc, max_new_tokens=5, do_sample=False)
+    assert gen.shape[1] > x.shape[1] and isinstance(hf_tok.decode(gen[0]), str)
 
     hf_bf16 = transformers.AutoModelForCausalLM.from_pretrained(out, trust_remote_code=True, dtype=torch.bfloat16)
     biases = [b for n, b in hf_bf16.named_buffers() if n.endswith("e_bias")]

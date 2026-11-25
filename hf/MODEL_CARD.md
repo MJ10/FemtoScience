@@ -72,13 +72,16 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 repo = "mokshjain/FemtoScience"
 tok = AutoTokenizer.from_pretrained(repo, trust_remote_code=True)                     # revision="stage1-185B", ...
 model = AutoModelForCausalLM.from_pretrained(repo, trust_remote_code=True, dtype="bfloat16")
+ids = tok("Aspirin, [START_SMILES]CC(=O)Oc1ccccc1C(=O)O[END_SMILES], is", return_tensors="pt")
+out = model.generate(**ids, max_new_tokens=64, do_sample=False)
+print(tok.decode(out[0]))
 ```
 
-The remote code implements `forward()` (with a KV cache) but not `GenerationMixin`; use the short
-decoding loop in the repository's `examples/generate_hf.py`, or the native `femtoscience` package
-(`femtoscience.hub.load_pretrained` + `femtoscience.infer.generate_cached`, which also supports lossless MTP-1
-speculative decoding from `mtp.safetensors`). Prompts should **not** start with a BOS token; pretraining
-packed documents as `doc <eos> doc <eos> …`. Tested with transformers 4.57 and 5.x.
+The remote code uses transformers' standard `DynamicCache` and `GenerationMixin`, so `model.generate()` works
+as for any causal LM, including sampling and left-padded batches. For lossless MTP-1 speculative decoding from
+`mtp.safetensors`, use the native `femtoscience` package (`femtoscience.hub.load_pretrained` +
+`femtoscience.infer.generate_mtp_speculative`). Prompts should **not** start with a BOS token; pretraining
+packed documents as `doc <eos> doc <eos> …`. Tested with transformers 4.57 and 5.24.
 
 ## Files
 

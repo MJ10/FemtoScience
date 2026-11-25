@@ -187,17 +187,22 @@ out = generate_cached(model, [prompt], max_new_tokens=64, eos_id=tok.eos_id, dev
 print(tok.decode(out))
 ```
 
-Transformers (remote code, no `femtoscience` install needed): see `examples/generate_hf.py`.
+Transformers (remote code, no `femtoscience` install needed; full script in `examples/generate_hf.py`):
 
 ```python
 from transformers import AutoModelForCausalLM, AutoTokenizer
 tok = AutoTokenizer.from_pretrained("mokshjain/FemtoScience", trust_remote_code=True)
 model = AutoModelForCausalLM.from_pretrained("mokshjain/FemtoScience", trust_remote_code=True, dtype="bfloat16")
+ids = tok("Aspirin, [START_SMILES]CC(=O)Oc1ccccc1C(=O)O[END_SMILES], is", return_tensors="pt")
+out = model.generate(**ids, max_new_tokens=64, do_sample=False)
+print(tok.decode(out[0]))
 ```
 
-The remote code implements `forward()` with a KV cache but not `GenerationMixin`, so use the loop in
-`examples/generate_hf.py` rather than `model.generate()`. Prompts should not start with a BOS token:
-pretraining packed documents as `doc <eos> doc <eos> …`.
+The remote code uses transformers' standard `DynamicCache` and `GenerationMixin`, so `model.generate()`
+works as for any causal LM, including sampling and left-padded batches. Prompts should not start with a BOS
+token: pretraining packed documents as `doc <eos> doc <eos> …`. In `config.json` the router's experts per
+token is `num_experts_per_tok` and the MTP flag is `mtp_head`, because transformers reserves `top_k` and
+`use_mtp` for generation. Tested with transformers 4.57 and 5.24.
 
 ## Reproducing pretraining
 

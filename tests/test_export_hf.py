@@ -100,11 +100,53 @@ def test_export_hf_standalone_parity(tmp_path: Path) -> None:
     hf_model.eval()
 
     x = torch.randint(4, tok.vocab_size, (1, 10))
+    field = mdl_mod._CACHE_FIELD
     with torch.no_grad():
         full_logits = hf_model(x).logits
         out_prefill = hf_model(x[:, :-1], use_cache=True)
-        out_step = hf_model(x[:, -1:], past_key_values=out_prefill.past_key_values, use_cache=True)
+        out_step = hf_model(x[:, -1:], **{field: getattr(out_prefill, field)}, use_cache=True)
+        # the pre-5.x kwarg name keeps working
+        out_prefill2 = hf_model(x[:, :-1], use_cache=True)
+        out_step2 = hf_model(x[:, -1:], past_key_values=getattr(out_prefill2, field), use_cache=True)
     assert torch.allclose(full_logits[:, -1:, :], out_step.logits, atol=1e-5)
+    assert torch.allclose(full_logits[:, -1:, :], out_step2.logits, atol=1e-5)
+    assert getattr(out_step, field).get_seq_length() == 10
+
+    if hasattr(hf_model, "generate"):  # transformers installed: GenerationMixin is wired up
+        _check_generate(hf_model, tok)
+
+
+def _greedy_by_recompute(model, ids: torch.Tensor, n: int, eos_id: int) -> list[int]:
+    out: list[int] = []
+    with torch.no_grad():
+        for _ in range(n):
+            nxt = int(model(ids).logits[0, -1].argmax())
+            out.append(nxt)
+            if nxt == eos_id:
+                break
+            ids = torch.cat([ids, torch.tensor([[nxt]])], dim=1)
+    return out
+
+
+def _check_generate(hf_model, tok) -> None:
+    """model.generate() (KV cache) matches greedy decoding by full recompute, also left-padded in a batch."""
+    torch.manual_seed(3)
+    a = torch.randint(4, tok.vocab_size, (1, 7))
+    b = torch.randint(4, tok.vocab_size, (1, 4))
+    kw = {"max_new_tokens": 8, "do_sample": False, "eos_token_id": tok.eos_id, "pad_token_id": tok.pad_id}
+    with torch.no_grad():
+        gen_a = hf_model.generate(a, attention_mask=torch.ones_like(a), **kw)[0, a.shape[1]:].tolist()
+    ref_a = _greedy_by_recompute(hf_model, a, 8, tok.eos_id)
+    assert gen_a[: len(ref_a)] == ref_a
+
+    pad = a.shape[1] - b.shape[1]
+    batch = torch.cat([a, torch.cat([torch.full((1, pad), tok.pad_id), b], dim=1)])
+    mask = torch.cat([torch.ones_like(a), torch.cat([torch.zeros(1, pad, dtype=torch.long), torch.ones_like(b)], dim=1)])
+    with torch.no_grad():
+        gen = hf_model.generate(batch, attention_mask=mask, **kw)[:, a.shape[1]:].tolist()
+    ref_b = _greedy_by_recompute(hf_model, b, 8, tok.eos_id)
+    assert gen[0][: len(ref_a)] == ref_a
+    assert gen[1][: len(ref_b)] == ref_b
 
 
 

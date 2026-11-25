@@ -30,7 +30,16 @@ MTP_FILE = "mtp.safetensors"
 
 
 def config_from_dict(d: dict[str, Any], **overrides: Any) -> ModelConfig:
-    """Build a ModelConfig from a dict that may carry extra (HF) keys."""
+    """Build a ModelConfig from a dict that may carry extra (HF) keys.
+
+    HF ``config.json`` files name two fields differently, because transformers reserves ``top_k`` and
+    ``use_mtp`` for generation: ``num_experts_per_tok`` (= ``top_k``) and ``mtp_head`` (= ``use_mtp``).
+    Bundles exported before that rename use the native names, which are still accepted.
+    """
+    d = dict(d)
+    for hf_name, native in (("num_experts_per_tok", "top_k"), ("mtp_head", "use_mtp")):
+        if hf_name in d:
+            d.setdefault(native, d.pop(hf_name))
     kwargs = {k: v for k, v in d.items() if k in _CFG_FIELDS}
     kwargs.update({k: v for k, v in overrides.items() if v is not None})
     return ModelConfig(**kwargs)
@@ -60,7 +69,7 @@ def _load_release_dir(
 
     meta = json.loads((path / "config.json").read_text())
     has_mtp = (path / MTP_FILE).exists()
-    use_mtp = bool(meta.get("use_mtp", False)) and has_mtp and load_mtp
+    use_mtp = bool(meta.get("mtp_head", meta.get("use_mtp", False))) and has_mtp and load_mtp
     cfg = config_from_dict(meta, use_mtp=use_mtp)
     if torch.device(device).type != "cuda":
         cfg = dataclasses.replace(cfg, use_grouped_mm=False)

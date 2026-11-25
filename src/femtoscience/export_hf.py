@@ -42,6 +42,15 @@ class FemtoScienceConfig(_BaseConfig):
     """Configuration class for FemtoScienceMoEForCausalLM."""
 
     model_type = "femtoscience_moe"
+    # Standard transformers names for the architecture fields, for generic tooling.
+    attribute_map = {
+        "hidden_size": "d_model",
+        "num_hidden_layers": "n_layers",
+        "num_attention_heads": "n_heads",
+        "num_key_value_heads": "n_kv_heads",
+        "num_local_experts": "n_experts",
+        "max_position_embeddings": "seq_len",
+    }
 
     def __init__(
         self,
@@ -51,7 +60,7 @@ class FemtoScienceConfig(_BaseConfig):
         n_heads: int = 16,
         n_kv_heads: int = 4,
         n_experts: int = 64,
-        top_k: int = 6,
+        num_experts_per_tok: int = 6,
         d_ff_dense: int = 2560,
         d_ff_shared: int = 512,
         d_ff_expert: int = 256,
@@ -66,6 +75,13 @@ class FemtoScienceConfig(_BaseConfig):
         pad_token_id: int = 2,
         **kwargs,
     ) -> None:
+        # Bundles exported before the rename store the router's experts-per-token as `top_k`, which
+        # transformers reserves for sampling (generate() rejects a config that sets it). Read it as an alias.
+        if "top_k" in kwargs:
+            num_experts_per_tok = kwargs.pop("top_k")
+        # Same for the training flag `use_mtp` (transformers would read it as "use MTP speculative decoding").
+        if "use_mtp" in kwargs:
+            kwargs.setdefault("mtp_head", kwargs.pop("use_mtp"))
         super().__init__(
             bos_token_id=bos_token_id,
             eos_token_id=eos_token_id,
@@ -73,15 +89,14 @@ class FemtoScienceConfig(_BaseConfig):
             tie_word_embeddings=tie_word_embeddings,
             **kwargs,
         )
-        # Set architecture fields *after* the base init: transformers 4.x PretrainedConfig treats
-        # `top_k` as a generation default and would reset it to 50 (i.e. route to 50 experts).
+        # Set architecture fields *after* the base init so base-class defaults cannot override them.
         self.vocab_size = int(vocab_size)
         self.d_model = int(d_model)
         self.n_layers = int(n_layers)
         self.n_heads = int(n_heads)
         self.n_kv_heads = int(n_kv_heads)
         self.n_experts = int(n_experts)
-        self.top_k = int(top_k)
+        self.num_experts_per_tok = int(num_experts_per_tok)
         self.d_ff_dense = int(d_ff_dense)
         self.d_ff_shared = int(d_ff_shared)
         self.d_ff_expert = int(d_ff_expert)
@@ -389,6 +404,8 @@ except Exception:  # pragma: no cover
 
 try:
     from transformers import PreTrainedModel as _BasePreTrainedModel
+    from transformers.cache_utils import DynamicCache as _DynamicCache
+    from transformers.generation import GenerationMixin as _GenerationMixin
     from transformers.modeling_outputs import CausalLMOutputWithPast as _HFOutput
 except ImportError:  # pragma: no cover
 
@@ -399,11 +416,48 @@ except ImportError:  # pragma: no cover
             super().__init__()
             self.config = config
 
+    class _GenerationMixin:  # type: ignore[no-redef]
+        pass
+
+    class _DynamicCache:  # type: ignore[no-redef]
+        """Minimal stand-in for transformers' DynamicCache (per-layer K/V concatenated along the sequence)."""
+
+        def __init__(self) -> None:
+            self._kv: list[tuple[torch.Tensor, torch.Tensor]] = []
+
+        def get_seq_length(self, layer_idx: int = 0) -> int:
+            return self._kv[layer_idx][0].shape[2] if len(self._kv) > layer_idx else 0
+
+        def update(self, k: torch.Tensor, v: torch.Tensor, layer_idx: int, *args: Any, **kwargs: Any):
+            if len(self._kv) <= layer_idx:
+                self._kv.append((k, v))
+            else:
+                pk, pv = self._kv[layer_idx]
+                self._kv[layer_idx] = (torch.cat([pk, k], dim=2), torch.cat([pv, v], dim=2))
+            return self._kv[layer_idx]
+
     @dataclass
     class _HFOutput:  # type: ignore[no-redef]
         loss: torch.Tensor | None = None
         logits: torch.Tensor | None = None
-        past_key_values: list[tuple[torch.Tensor, torch.Tensor]] | None = None
+        cache: Any = None
+
+        @property
+        def past_key_values(self) -> Any:
+            return self.cache
+
+# transformers >= 5.x names the KV cache `cache` (kwarg and output field); earlier versions use `past_key_values`.
+_CACHE_FIELD = "cache" if "cache" in getattr(_HFOutput, "__dataclass_fields__", {}) else "past_key_values"
+
+
+def _as_cache(cache: Any) -> Any:
+    """Accept a Cache object, or a legacy per-layer list of (key, value) tuples, and return a Cache."""
+    if cache is None or not isinstance(cache, (list, tuple)):
+        return cache
+    out = _DynamicCache()
+    for layer_idx, (k, v) in enumerate(cache):
+        out.update(k, v, layer_idx)
+    return out
 
 
 class RMSNorm(nn.Module):
@@ -444,9 +498,10 @@ def _apply_rope(
 
 
 class GatedGQA(nn.Module):
-    def __init__(self, cfg: FemtoScienceConfig) -> None:
+    def __init__(self, cfg: FemtoScienceConfig, layer_idx: int = 0) -> None:
         super().__init__()
         d = cfg.d_model
+        self.layer_idx = layer_idx
         self.n_heads = cfg.n_heads
         self.n_kv_heads = cfg.n_kv_heads
         self.head_dim = cfg.head_dim
@@ -474,8 +529,8 @@ class GatedGQA(nn.Module):
         position_ids: torch.Tensor,
         *,
         attention_mask: torch.Tensor | None = None,
-        past_kv: tuple[torch.Tensor, torch.Tensor] | None = None,
-    ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
+        cache: Any = None,
+    ) -> torch.Tensor:
         bsz, seqlen, _ = x.shape
         q = self.q_proj(x).view(bsz, seqlen, self.n_heads, self.head_dim)
         k = self.k_proj(x).view(bsz, seqlen, self.n_kv_heads, self.head_dim)
@@ -490,16 +545,14 @@ class GatedGQA(nn.Module):
         v = v.transpose(1, 2)
         q, k = _apply_rope(q, k, cos, sin, position_ids)
 
-        if past_kv is not None:
-            k = torch.cat([past_kv[0], k], dim=2)
-            v = torch.cat([past_kv[1], v], dim=2)
-        present_kv = (k, v)
+        if cache is not None:
+            k, v = cache.update(k, v, self.layer_idx)
         kv_len = k.shape[2]
+        past_len = kv_len - seqlen
 
         sdpa_mask = None
-        use_causal = (past_kv is None) and (attention_mask is None)
-        if attention_mask is not None or (past_kv is not None and seqlen > 1):
-            past_len = kv_len - seqlen
+        use_causal = past_len == 0 and attention_mask is None
+        if attention_mask is not None or (past_len > 0 and seqlen > 1):
             q_pos = torch.arange(past_len, kv_len, device=q.device)[:, None]
             k_pos = torch.arange(kv_len, device=q.device)[None, :]
             causal = (q_pos >= k_pos).unsqueeze(0)
@@ -528,7 +581,7 @@ class GatedGQA(nn.Module):
             else:
                 gate = gate.view(bsz, seqlen, self.n_heads, 1)
             out = out * gate
-        return self.o_proj(out.reshape(bsz, seqlen, self.n_heads * self.head_dim)), present_kv
+        return self.o_proj(out.reshape(bsz, seqlen, self.n_heads * self.head_dim))
 
 
 class SwiGLU(nn.Module):
@@ -546,7 +599,7 @@ class MoELayer(nn.Module):
     def __init__(self, cfg: FemtoScienceConfig) -> None:
         super().__init__()
         self.n_experts = cfg.n_experts
-        self.top_k = cfg.top_k
+        self.top_k = cfg.num_experts_per_tok
         self.shared_expert = SwiGLU(cfg.d_model, cfg.d_ff_shared)
         self.router = nn.Linear(cfg.d_model, cfg.n_experts, bias=False)
         self.w1 = nn.Parameter(torch.empty(cfg.n_experts, cfg.d_ff_expert, cfg.d_model))
@@ -605,10 +658,10 @@ class MoELayer(nn.Module):
 
 
 class TransformerBlock(nn.Module):
-    def __init__(self, cfg: FemtoScienceConfig, *, is_moe: bool) -> None:
+    def __init__(self, cfg: FemtoScienceConfig, *, is_moe: bool, layer_idx: int = 0) -> None:
         super().__init__()
         self.norm_1 = RMSNorm(cfg.d_model, cfg.norm_eps)
-        self.attn = GatedGQA(cfg)
+        self.attn = GatedGQA(cfg, layer_idx)
         self.norm_2 = RMSNorm(cfg.d_model, cfg.norm_eps)
         self.ffn: nn.Module = MoELayer(cfg) if is_moe else SwiGLU(cfg.d_model, cfg.d_ff_dense)
 
@@ -620,23 +673,19 @@ class TransformerBlock(nn.Module):
         position_ids: torch.Tensor,
         *,
         attention_mask: torch.Tensor | None = None,
-        past_kv: tuple[torch.Tensor, torch.Tensor] | None = None,
-    ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
-        attn_out, present_kv = self.attn(
-            self.norm_1(x),
-            cos,
-            sin,
-            position_ids,
-            attention_mask=attention_mask,
-            past_kv=past_kv,
-        )
-        x = x + attn_out
-        return x + self.ffn(self.norm_2(x)), present_kv
+        cache: Any = None,
+    ) -> torch.Tensor:
+        x = x + self.attn(self.norm_1(x), cos, sin, position_ids, attention_mask=attention_mask, cache=cache)
+        return x + self.ffn(self.norm_2(x))
 
 
-class FemtoScienceMoEForCausalLM(_BasePreTrainedModel):
+class FemtoScienceMoEForCausalLM(_BasePreTrainedModel, _GenerationMixin):
     config_class = FemtoScienceConfig
     _no_split_modules = ["TransformerBlock"]
+    # KV cache is a transformers Cache (DynamicCache); flags read by transformers 4.x generate().
+    _supports_cache_class = True
+    _supports_dynamic_cache = True
+    _supports_static_cache = False
     # MoE routing biases select experts by ranking near-tied scores; keep them fp32 under bf16.
     # transformers >= 5 needs this hint for from_pretrained(dtype=bf16); 4.x only accepts module
     # names here, and MoELayer._apply keeps the buffer fp32 there.
@@ -647,7 +696,7 @@ class FemtoScienceMoEForCausalLM(_BasePreTrainedModel):
         self.config = config
         self.tok_emb = nn.Embedding(config.vocab_size, config.d_model)
         self.blocks = nn.ModuleList(
-            [TransformerBlock(config, is_moe=(i > 0)) for i in range(config.n_layers)]
+            [TransformerBlock(config, is_moe=(i > 0), layer_idx=i) for i in range(config.n_layers)]
         )
         self.norm_f = RMSNorm(config.d_model, config.norm_eps)
         self.lm_head = nn.Linear(config.d_model, config.vocab_size, bias=False)
@@ -678,14 +727,23 @@ class FemtoScienceMoEForCausalLM(_BasePreTrainedModel):
         input_ids: torch.Tensor,
         attention_mask: torch.Tensor | None = None,
         position_ids: torch.Tensor | None = None,
-        past_key_values: list[tuple[torch.Tensor, torch.Tensor]] | None = None,
+        cache: Any = None,
         labels: torch.Tensor | None = None,
-        use_cache: bool = False,
+        use_cache: bool | None = None,
+        logits_to_keep: int = 0,
         **kwargs: Any,
     ) -> _HFOutput:
-        del kwargs
+        # `past_key_values` is the pre-5.x name of `cache` (transformers 4.x generate() still passes it).
+        legacy = kwargs.pop("past_key_values", None)
+        if cache is None:
+            cache = legacy
+        cache = _as_cache(cache)
+        if use_cache and cache is None:
+            cache = _DynamicCache()
+        if use_cache is False:
+            cache = None
         bsz, seqlen = input_ids.shape
-        past_len = past_key_values[0][0].shape[2] if past_key_values else 0
+        past_len = cache.get_seq_length() if cache is not None else 0
         if position_ids is None:
             position_ids = (
                 torch.arange(past_len, past_len + seqlen, device=input_ids.device, dtype=torch.long)
@@ -695,20 +753,11 @@ class FemtoScienceMoEForCausalLM(_BasePreTrainedModel):
         cos, sin = self._ensure_rope(max(past_len + seqlen, self.config.seq_len), input_ids.device)
 
         h = self.tok_emb(input_ids)
-        next_cache: list[tuple[torch.Tensor, torch.Tensor]] | None = [] if use_cache else None
-        for idx, blk in enumerate(self.blocks):
-            pkv = past_key_values[idx] if past_key_values is not None else None
-            h, p_out = blk(
-                h,
-                cos,
-                sin,
-                position_ids,
-                attention_mask=attention_mask,
-                past_kv=pkv,
-            )
-            if next_cache is not None:
-                next_cache.append(p_out)
+        for blk in self.blocks:
+            h = blk(h, cos, sin, position_ids, attention_mask=attention_mask, cache=cache)
 
+        if logits_to_keep and labels is None:  # generate() only needs the last position(s)
+            h = h[:, -logits_to_keep:, :]
         logits = self.lm_head(self.norm_f(h))
         loss = None
         if labels is not None and seqlen > 1:
@@ -717,7 +766,7 @@ class FemtoScienceMoEForCausalLM(_BasePreTrainedModel):
                 labels[:, 1:].reshape(-1),
                 ignore_index=-100,
             )
-        return _HFOutput(loss=loss, logits=logits, past_key_values=next_cache)
+        return _HFOutput(**{"loss": loss, "logits": logits, _CACHE_FIELD: cache})
 '''
 
 
@@ -787,6 +836,10 @@ def export_hf_from_model(
     tok._tok.save(str(out_dir / "tokenizer.json"))
 
     cfg_dict = dataclasses.asdict(native_model.cfg)
+    # transformers reserves `top_k` for sampling; the HF config calls the router's fan-out num_experts_per_tok.
+    cfg_dict["num_experts_per_tok"] = cfg_dict.pop("top_k")
+    # Likewise `use_mtp` would switch on transformers' own MTP decoding, which this remote code does not implement.
+    cfg_dict["mtp_head"] = cfg_dict.pop("use_mtp")
     cfg_json = {
         "architectures": ["FemtoScienceMoEForCausalLM"],
         "model_type": "femtoscience_moe",
