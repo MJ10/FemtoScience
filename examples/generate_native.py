@@ -57,6 +57,10 @@ def main() -> None:
     for prompt in args.prompt or DEFAULT_PROMPTS:
         # Pretraining packed documents as `doc <eos> doc <eos> ...` with no BOS token.
         ids = tok.encode(prompt, add_bos=False)
+        # A prompt ending inside an open modality span must keep atomic residue/base tokens.
+        for start, end in (("[START_AMINO]", "[END_AMINO]"), ("[START_DNA]", "[END_DNA]")):
+            if prompt.rfind(start) > prompt.rfind(end):
+                ids = tok.encode_open_span(prompt, end)
         with torch.no_grad():
             if args.speculative and model.mtp is not None:
                 new_ids, stats = generate_mtp_speculative(
