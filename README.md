@@ -73,7 +73,8 @@ with fixed weights (`configs/data_mix.toml`); sources and per-source token caps 
 `$FEMTOSCIENCE_RAW_DIR`): FineWeb-Edu, FinePDFs-Edu, Wikipedia, ClimbMix, FineMath, TinyGSM, Stack-v2-edu
 Python/shell, terminal and function-calling traces, smol-smoltalk and synthetic search/execution traces.
 [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md) lists the upstream repository, files, filters and license of
-each one. Licenses differ per source; check the upstream cards before redistributing a rebuilt corpus.
+each one. Licenses differ per source (ClimbMix, for example, is CC-BY-NC-4.0); check the upstream cards before
+redistributing a rebuilt corpus.
 
 ## Training recipe
 

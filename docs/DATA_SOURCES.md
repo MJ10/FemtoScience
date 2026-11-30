@@ -23,7 +23,7 @@ entered the corpus.
 | `finepdfs_edu` | [HuggingFaceFW/finepdfs-edu](https://huggingface.co/datasets/HuggingFaceFW/finepdfs-edu) `data/eng_Latn/train`, 1 file | 1e9-char cap | ODC-By |
 | `wikipedia` | [wikimedia/wikipedia](https://huggingface.co/datasets/wikimedia/wikipedia) `20231101.en`, first 3 files | 1e9-char cap | CC-BY-SA 3.0 / GFDL |
 | `wikipedia_ctx` | same 3 files | all rows, contextualized | CC-BY-SA 3.0 / GFDL |
-| `climbmix` | [karpathy/climbmix-400b-shuffle](https://huggingface.co/datasets/karpathy/climbmix-400b-shuffle), shards 0–79 | none | mirror card: MIT; original [nvidia/ClimbMix](https://huggingface.co/datasets/nvidia/ClimbMix): see its card (reported as CC-BY-NC-4.0) |
+| `climbmix` | [karpathy/climbmix-400b-shuffle](https://huggingface.co/datasets/karpathy/climbmix-400b-shuffle), shards 0–79 | none | CC-BY-NC-4.0 (license of the original [nvidia/ClimbMix](https://huggingface.co/datasets/nvidia/ClimbMix); the mirror's card says MIT) |
 | `finemath` | [HuggingFaceTB/finemath](https://huggingface.co/datasets/HuggingFaceTB/finemath) `finemath-4plus`, 3 files | 1e9-char cap | ODC-By |
 | `tinygsm` | [TinyGSM/TinyGSM](https://huggingface.co/datasets/TinyGSM/TinyGSM) `data`, 1 file | programs executed, failures and non-numeric answers dropped; rendered as chat with a Python tool; decontam; 3e8-char cap | MIT |
 | `python` | [common-pile/stackv2_edu_filtered](https://huggingface.co/datasets/common-pile/stackv2_edu_filtered) `stack-edu-0072..0084` | `language == Python`, `int_score >= 4` | per-file open licenses (Common Pile) |

@@ -132,7 +132,7 @@ Some web-text, math, code and agent-trace sources were read from pre-downloaded 
 FineWeb-Edu, FinePDFs-Edu, Wikipedia, ClimbMix, FineMath, TinyGSM, Stack-v2-edu, terminal-agent corpora
 (OpenThoughts-Agent, Nemotron-Terminal, AgentTrove), function-calling sets (smoltalk APIGen, Glaive) and
 smol-smoltalk; `docs/DATA_SOURCES.md` in the code repository lists the exact files, filters and licenses.
-Licenses of the training sources differ; see their dataset cards.
+Licenses of the training sources differ; see their dataset cards. ClimbMix is licensed CC-BY-NC-4.0 (non-commercial).
 
 ## Training procedure
 
